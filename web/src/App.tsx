@@ -5,6 +5,7 @@ import Backtest from "./pages/Backtest";
 import Forward from "./pages/Forward";
 import Journal from "./pages/Journal";
 import Overview from "./pages/Overview";
+import Participants from "./pages/Participants";
 import Portfolio from "./pages/Portfolio";
 import Reference from "./pages/Reference";
 import Runs from "./pages/Runs";
@@ -24,6 +25,7 @@ const ICON = {
   chart: "M4 19V5M4 19h16M8 15l4-5 3 3 5-7",
   brief: "M4 8h16v11H4zM9 8V5h6v3M4 13h16",
   play: "M6 4l13 8-13 8V4z",
+  people: "M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.85M15.5 3.2a3.5 3.5 0 010 6.6",
   pen: "M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4",
   filter: "M4 5h16l-6 8v6l-4-2v-4L4 5z",
   wave: "M3 12c3-8 5-8 8 0s5 8 8 0M3 19h18",
@@ -71,6 +73,7 @@ export default function App() {
             {link("/screener", ICON.filter, "Screener")}
             {link("/stocks", ICON.chart, "Stock analysis")}
             {link("/volatility", ICON.wave, "Volatility")}
+            {link("/participants", ICON.people, "Participant positions")}
             {link("/portfolio", ICON.brief, "Portfolio review")}
             <div className="nav-group">Reference</div>
             {link("/reference", ICON.book, "Data and rules")}
@@ -92,6 +95,7 @@ export default function App() {
             <Route path="/journal" element={<Journal />} />
             <Route path="/screener" element={<Screener />} />
             <Route path="/volatility" element={<Volatility />} />
+            <Route path="/participants" element={<Participants />} />
             <Route path="/stocks" element={<Stock />} />
             <Route path="/stocks/:symbol" element={<Stock />} />
             <Route path="/portfolio" element={<Portfolio />} />

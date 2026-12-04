@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from functools import lru_cache
+
+import duckdb
 
 import numpy as np
 import pandas as pd
@@ -21,9 +24,54 @@ ALIASES = {
 }
 MONTHS = {m: i + 1 for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"])}
 WEEKLY_MONTH = {**{str(i): i for i in range(1, 10)}, "O": 10, "N": 11, "D": 12}
-_NAMES = "|".join(sorted(config.UNDERLYINGS, key=len, reverse=True))
-_MONTHLY = re.compile(rf"^({_NAMES})(\d{{2}})([A-Z]{{3}})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$")
-_WEEKLY = re.compile(rf"^({_NAMES})(\d{{2}})([1-9OND])(\d{{2}})(\d+(?:\.\d+)?)(CE|PE)$")
+NO_MINUTE = "recognised, no minute data"
+
+
+@lru_cache(maxsize=1)
+def _fo_names() -> dict:
+    """NSE F&O symbols from the daily file -> {symbol: sorted monthly expiries}. Empty if not downloaded."""
+    if not any((config.EOD_DIR / "fo").glob("*.parquet")):
+        return {}
+    rows = duckdb.connect().execute(
+        f"""SELECT symbol, list(DISTINCT expiry::DATE) FROM read_parquet('{config.EOD_DIR}/fo/*.parquet')
+            WHERE kind IN ('STF', 'IDF') GROUP BY symbol""").fetchall()
+    return {r[0]: sorted(r[1]) for r in rows}
+
+
+@lru_cache(maxsize=1)
+def _patterns():
+    # longest names first so BANKNIFTY wins over NIFTY, and M&M / BAJAJ-AUTO are matched literally
+    names = sorted(set(config.UNDERLYINGS) | set(_fo_names()), key=len, reverse=True)
+    alt = "|".join(re.escape(n) for n in names)
+    return (re.compile(rf"^({alt})(\d{{2}})([A-Z]{{3}})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$"),
+            re.compile(rf"^({alt})(\d{{2}})([1-9OND])(\d{{2}})(\d+(?:\.\d+)?)(CE|PE)$"))
+
+
+def _monthly_expiry(name: str, yy: int, mon: int) -> date | None:
+    """The contract's monthly expiry: minute archive first, then the NSE daily file, then NIFTY's
+    (stock and index monthlies expire together on NSE). None if that month is outside all data."""
+    sources = []
+    if name in config.UNDERLYINGS:
+        try:
+            sources.append(monthly_expiries(name))
+        except Exception:
+            pass
+    sources.append(_fo_names().get(name, []))
+    if name not in config.UNDERLYINGS or config.UNDERLYINGS[name]["exchange"] == "NSE":
+        try:
+            sources.append(monthly_expiries("NIFTY"))
+        except Exception:
+            pass
+    for src in sources:
+        ex = [e for e in src if e.year == yy and e.month == mon]
+        if ex:
+            return ex[-1]
+    return None
+
+
+def _strike(txt: str):
+    v = float(txt)
+    return int(v) if v.is_integer() else v
 
 
 def guess_columns(df: pd.DataFrame) -> dict:
@@ -32,22 +80,27 @@ def guess_columns(df: pd.DataFrame) -> dict:
 
 
 def parse_symbol(sym: str) -> dict | None:
-    """NIFTY26DEC25000CE (monthly), NIFTY26D0825000CE (weekly), NIFTY26DECFUT."""
+    """NIFTY26DEC25000CE (monthly), NIFTY26D0825000CE (weekly), NIFTY26DECFUT; also stock and other
+    index F&O symbols listed in the NSE daily file, e.g. RELIANCE26DEC1400CE or M&M26DECFUT.
+    `has_minute_data` says whether fills can be matched to minute bars."""
     s = str(sym).upper().replace(" ", "")
-    m = _MONTHLY.match(s)
+    monthly, weekly = _patterns()
+    m = monthly.match(s)
     if m and m.group(3) in MONTHS:
         name, yy, mon = m.group(1), 2000 + int(m.group(2)), MONTHS[m.group(3)]
-        ex = [e for e in monthly_expiries(name) if e.year == yy and e.month == mon]
-        if not ex:
+        ex = _monthly_expiry(name, yy, mon)
+        if ex is None and name in config.UNDERLYINGS:
             return None
-        return {"underlying": name, "expiry": ex[-1], "strike": int(float(m.group(4))) if m.group(4) else 0, "cp": m.group(5) or "FUT"}
-    m = _WEEKLY.match(s)
+        return {"underlying": name, "expiry": ex, "strike": _strike(m.group(4)) if m.group(4) else 0, "cp": m.group(5) or "FUT",
+                "has_minute_data": name in config.UNDERLYINGS}
+    m = weekly.match(s)
     if m:
         try:
             ex = date(2000 + int(m.group(2)), WEEKLY_MONTH[m.group(3)], int(m.group(4)))
         except ValueError:
             return None
-        return {"underlying": m.group(1), "expiry": ex, "strike": int(float(m.group(5))), "cp": m.group(6)}
+        return {"underlying": m.group(1), "expiry": ex, "strike": _strike(m.group(5)), "cp": m.group(6),
+                "has_minute_data": m.group(1) in config.UNDERLYINGS}
     return None
 
 
@@ -69,6 +122,12 @@ def analyse(rows: pd.DataFrame, model_slippage_pct: float = 0.5) -> dict:
     out = []
     for r in f[f["ok"]].itertuples():
         d, key = r.time.date(), (r.underlying, r.time.date())
+        if r.underlying not in config.UNDERLYINGS:  # stock or other-index F&O: no minute bars to compare with
+            out.append({"time": r.time, "symbol": r.symbol, "side": "BUY" if r.side > 0 else "SELL", "qty": r.qty, "price": r.price,
+                        "underlying": r.underlying, "expiry": pd.Timestamp(r.expiry) if r.expiry is not None else pd.NaT,
+                        "strike": r.strike, "type": r.cp, "bar_low": np.nan, "bar_high": np.nan, "bar_mid": np.nan,
+                        "adverse": np.nan, "adverse_pct": np.nan, "status": NO_MINUTE})
+            continue
         if key not in days:
             try:
                 days[key] = DayData(r.underlying, d) if d in set(trading_days(r.underlying)) else None
@@ -96,6 +155,8 @@ def analyse(rows: pd.DataFrame, model_slippage_pct: float = 0.5) -> dict:
     fills = pd.DataFrame(out)
     trips = _round_trips(fills) if len(fills) else pd.DataFrame()
     summary: dict = {"fills": int(len(f)), "recognised": int(f["ok"].sum()), "unknown_symbols": unknown}
+    no_minute = fills[fills["status"] == NO_MINUTE] if len(fills) else fills
+    summary["no_minute_data"] = int(len(no_minute))
     findings = []
     if len(fills):
         m = fills[fills["status"] == "matched"]
@@ -122,9 +183,14 @@ def analyse(rows: pd.DataFrame, model_slippage_pct: float = 0.5) -> dict:
         by_hour = trips.groupby(trips["exit_time"].dt.hour)["net_pnl"].agg(["count", "sum"]).reset_index().set_axis(["hour", "trades", "net_pnl"], axis=1)
     else:
         by_hour = pd.DataFrame()
+    if len(no_minute):
+        names = sorted(no_minute["underlying"].unique())
+        findings.append(("info", f"{len(no_minute)} fill(s) in {len(names)} underlying(s) without minute data ({', '.join(names[:4])}{'…' if len(names) > 4 else ''}): "
+                                 "P&L and charges are computed, fill quality is not",
+                         f"minute bars exist only for {', '.join(config.UNDERLYINGS)}"))
     if unknown:
         findings.append(("watch", f"{len(unknown)} symbol(s) not recognised and left out, e.g. {', '.join(unknown[:3])}",
-                         f"only {', '.join(config.UNDERLYINGS)} contracts can be matched to minute data"))
+                         "not an NSE/BSE F&O symbol this platform knows (equity, currency and MCX tradingsymbols are not read)"))
     return {"summary": summary, "fills": fills, "round_trips": trips, "by_hour": by_hour,
             "findings": [{"level": a, "headline": b, "rule": c} for a, b, c in findings]}
 
@@ -136,7 +202,7 @@ def _round_trips(fills: pd.DataFrame) -> pd.DataFrame:
         book: list[list] = []  # [signed qty remaining, price, time]
         for r in g.sort_values("time").itertuples():
             side, qty = (1 if r.side == "BUY" else -1), r.qty
-            exch = config.UNDERLYINGS[r.underlying]["exchange"]
+            exch = config.UNDERLYINGS.get(r.underlying, {}).get("exchange", "NSE")  # stock and other-index F&O trade on NSE
             kind = "FUT" if r.type == "FUT" else "OPT"
             while qty > 0 and book and np.sign(book[0][0]) == -side:
                 lot = book[0]

@@ -1,9 +1,9 @@
 # Margin ESTIMATE used inside backtests: a scenario scan in the style of SPAN plus exposure margin.
 #
-# Where NSE Clearing's risk-parameter files are available (sampled monthly from 2021, see
+# Where NSE Clearing's risk-parameter files are available (sampled monthly from 2018, see
 # fnolab/data/span.py) the price and volatility scan ranges come from the exchange file
 # dated before the trade day, and the values below are NOT used. The file also carries SENSEX
-# and BANKEX. The values below are the fallback for dates before 2021 and for MCX.
+# and BANKEX. The values below are the fallback for MCX and for any date with no earlier file.
 #
 #   price_scan_pct:  underlying move scanned up and down
 #   vol_scan_abs:    implied volatility moved up and down by this many points (0.04 = 4 points)

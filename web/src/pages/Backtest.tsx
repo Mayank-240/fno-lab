@@ -202,7 +202,7 @@ export default function Backtest() {
           </div>
         ) : (
           <>
-            {isEod && <div className="banner info"><div><b>Daily-bar mode.</b> Entries and exits happen at the day's close; stops are checked on closing prices only; monthly expiries; strikes by ATM offset or % out of the money. Entry is a fixed number of trading days before expiry. Stock options settle by delivery, which is not modelled. Intraday-only settings are hidden.</div></div>}
+            {isEod && <div className="banner info"><div><b>Daily-bar mode.</b> Entries and exits happen at the day's close. Stops, targets, trailing stops and the overall stop and target are all checked on closing prices only, and a stop moved today takes effect from the next close. Monthly expiries; strikes by ATM offset or % out of the money; entry a fixed number of trading days before expiry. Stock options settle by delivery, which is not modelled. Re-entries, the fill model and position sizing are not available here.</div></div>}
             <div className="card">
               <h2>When</h2>
               {isEod ? (
@@ -266,7 +266,7 @@ export default function Backtest() {
               <div className="card-head"><h2>Legs</h2><span className="hint" title={STRIKE_HELP}>How strike selection works ⓘ</span></div>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Side</th><th>Type</th><th>Expiry</th><th title={STRIKE_HELP}>Strike by</th><th>Strike value</th><th>Lots</th><th>Stop-loss %</th>{!isEod && <><th>Target %</th><th title="Keeps the stop this far from the best close since entry; it only tightens">Trail %</th><th>Re-entries</th></>}<th /></tr></thead>
+                  <thead><tr><th>Side</th><th>Type</th><th>Expiry</th><th title={STRIKE_HELP}>Strike by</th><th>Strike value</th><th>Lots</th><th>Stop-loss %</th><th>Target %</th><th title="Keeps the stop this far from the best close since entry; it only tightens">Trail %</th>{!isEod && <th>Re-entries</th>}<th /></tr></thead>
                   <tbody>
                     {spec.legs.map((l: any, i: number) => (
                       <tr key={i}>
@@ -277,11 +277,9 @@ export default function Backtest() {
                         <td><input aria-label="Strike value" type="number" step="any" disabled={l.type === "FUT"} style={{ width: 90 }} value={l.strike?.value ?? 0} onChange={(e) => setLeg(i, { strike: { ...l.strike, value: +e.target.value } })} /></td>
                         <td><input aria-label="Lots" type="number" min={1} style={{ width: 70 }} value={l.lots} onChange={(e) => setLeg(i, { lots: Math.max(1, +e.target.value) })} /></td>
                         <td><input aria-label="Stop-loss %" type="number" min={0} placeholder="none" style={{ width: 90 }} value={l.sl_pct ?? ""} onChange={(e) => setLeg(i, { sl_pct: numOrNull(e.target.value) })} /></td>
-                        {!isEod && <>
                         <td><input aria-label="Target %" type="number" min={0} placeholder="none" style={{ width: 90 }} value={l.target_pct ?? ""} onChange={(e) => setLeg(i, { target_pct: numOrNull(e.target.value) })} /></td>
                         <td><input aria-label="Trail %" type="number" min={0} placeholder="none" style={{ width: 80 }} value={l.trail_pct ?? ""} onChange={(e) => setLeg(i, { trail_pct: numOrNull(e.target.value) })} /></td>
-                        <td><input aria-label="Re-entries" type="number" min={0} style={{ width: 70 }} value={l.reentries ?? 0} onChange={(e) => setLeg(i, { reentries: Math.max(0, +e.target.value) })} /></td>
-                        </>}
+                        {!isEod && <td><input aria-label="Re-entries" type="number" min={0} style={{ width: 70 }} value={l.reentries ?? 0} onChange={(e) => setLeg(i, { reentries: Math.max(0, +e.target.value) })} /></td>}
                         <td><button className="btn ghost" aria-label={`Remove leg ${i + 1}`} onClick={() => set({ legs: spec.legs.filter((_: any, k: number) => k !== i) })}>Remove</button></td>
                       </tr>
                     ))}
@@ -289,7 +287,6 @@ export default function Backtest() {
                 </table>
               </div>
               <div className="row" style={{ marginTop: 10 }}><button className="btn" onClick={() => set({ legs: [...spec.legs, newLeg()] })}>Add leg</button></div>
-              {!isEod && (
               <div className="form-grid" style={{ marginTop: 16 }}>
                 <Field label="Overall stop-loss (₹)"><input type="number" min={0} step={500} placeholder="none" value={spec.overall?.sl_rupees ?? ""} onChange={(e) => set({ overall: { ...spec.overall, sl_rupees: numOrNull(e.target.value) || null } })} /></Field>
                 <Field label="Overall target (₹)"><input type="number" min={0} step={500} placeholder="none" value={spec.overall?.target_rupees ?? ""} onChange={(e) => set({ overall: { ...spec.overall, target_rupees: numOrNull(e.target.value) || null } })} /></Field>
@@ -298,14 +295,13 @@ export default function Backtest() {
                     {Object.entries(SIZING).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </Field>}
-                {sizing.mode === "margin" && <Field label="Share of capital to use" hint="Lots are multiplied until the estimated margin reaches this share of capital"><input type="number" min={0.05} max={1} step={0.05} value={sizing.fraction ?? 0.8} onChange={(e) => set({ sizing: { ...sizing, fraction: +e.target.value } })} /></Field>}
-                {sizing.mode === "risk" && <Field label="Risk per trade (₹)" hint="Lots are multiplied until the legs' stop-losses add up to this amount"><input type="number" min={100} step={500} value={sizing.rupees ?? 5000} onChange={(e) => set({ sizing: { ...sizing, rupees: +e.target.value } })} /></Field>}
+                {!isEod && sizing.mode === "margin" && <Field label="Share of capital to use" hint="Lots are multiplied until the estimated margin reaches this share of capital"><input type="number" min={0.05} max={1} step={0.05} value={sizing.fraction ?? 0.8} onChange={(e) => set({ sizing: { ...sizing, fraction: +e.target.value } })} /></Field>}
+                {!isEod && sizing.mode === "risk" && <Field label="Risk per trade (₹)" hint="Lots are multiplied until the legs' stop-losses add up to this amount"><input type="number" min={100} step={500} value={sizing.rupees ?? 5000} onChange={(e) => set({ sizing: { ...sizing, rupees: +e.target.value } })} /></Field>}
                 <label className="row" style={{ gridColumn: "span 2", paddingBottom: 6 }}>
                   <input type="checkbox" checked={!!spec.overall?.move_sl_to_cost} onChange={(e) => set({ overall: { ...spec.overall, move_sl_to_cost: e.target.checked } })} />
                   When one leg stops out, move the others' stop to entry price
                 </label>
               </div>
-              )}
             </div>
           </>
         )}
@@ -331,8 +327,8 @@ export default function Backtest() {
               <div className="row">
                 {!r.saved && <button className="btn" onClick={saveRun}>Save this run</button>}
                 <button className="btn" onClick={stress} title="A quick stress test of the fill assumption">Re-run with double slippage</button>
-                {r.spec.data !== "eod" && <Link className="btn" to={`/sweep?from=${r.id}`}>Sweep parameters</Link>}
-                {r.spec.data !== "eod" && <button className="btn" onClick={trackForward} title="Keep following this strategy on new data, separately from the backtest">Track forward</button>}
+                <Link className="btn" to={`/sweep?from=${r.id}`}>Sweep parameters</Link>
+                <button className="btn" onClick={trackForward} title="Keep following this strategy on new data, separately from the backtest">Track forward</button>
                 <button className="btn" onClick={() => window.print()} title="Print, or save as PDF from the print dialog">Print / PDF</button>
               </div>
             </div>

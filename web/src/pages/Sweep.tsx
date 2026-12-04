@@ -9,6 +9,13 @@ const BUILDER_PARAMS: Record<string, string> = {
   "entry.time": "Entry time", "exit.time": "Exit time", "overall.sl_rupees": "Overall stop-loss (₹)",
   "overall.target_rupees": "Overall target (₹)", slippage_pct: "Slippage %",
 };
+// what the daily-bar engine reads (fnolab/backtest/eod_engine.py)
+const EOD_PARAMS: Record<string, string> = {
+  "legs.*.sl_pct": "Stop-loss % (all legs)", "legs.*.target_pct": "Target % (all legs)", "legs.*.trail_pct": "Trailing stop % (all legs)",
+  "legs.*.strike.value": "Strike value (all legs)", "entry.dte": "Enter at days to expiry", "exit.dte": "Exit at days to expiry",
+  "overall.sl_rupees": "Overall stop-loss (₹)", "overall.target_rupees": "Overall target (₹)", slippage_pct: "Slippage %",
+};
+const LABELS: Record<string, string> = { ...BUILDER_PARAMS, ...EOD_PARAMS };
 const METRICS: Record<string, string> = {
   net_pnl: "Net P&L (₹)", return_over_max_drawdown: "Yearly P&L / max drawdown", max_drawdown: "Max drawdown (₹)",
   win_rate_pct: "Win rate %", profit_factor: "Profit factor", sharpe_daily: "Sharpe (daily)",
@@ -38,6 +45,7 @@ export default function Sweep() {
 
   const params = useMemo(() => {
     if (!spec) return {};
+    if (spec.data === "eod") return EOD_PARAMS;
     if (!spec.python) return BUILDER_PARAMS;
     return Object.fromEntries(Object.entries(spec.params ?? {}).filter(([, v]) => typeof v === "number").map(([k]) => [`params.${k}`, `Parameter: ${k}`]));
   }, [spec]);
@@ -47,6 +55,9 @@ export default function Sweep() {
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState("Sweep");
   const [wf, setWf] = useState({ train: 12, test: 3, metric: "net_pnl" });
+  const [cvOpt, setCvOpt] = useState({ groups: 10, embargo: 0 });
+  const cv = useFetch(id && tab === "Cross-validation" ? `/sweeps/${id}/cpcv?groups=${cvOpt.groups}&embargo=${cvOpt.embargo}` : null);
+  const cvChart = useMemo(() => cv.data?.result && signedBarOption(cv.data.result.path_values.map((_: number, i: number) => `Path ${i + 1}`), cv.data.result.path_values, "Unseen-block P&L", inr), [cv.data]);
   const walk = useFetch(id && tab === "Walk-forward" ? `/sweeps/${id}/walkforward?train=${wf.train}&test=${wf.test}&metric=${wf.metric}` : null);
   const kept = useFetch(!id && !from ? "/sweeps" : null);
   const wfChart = useMemo(() => walk.data?.equity && lineOption(walk.data.equity, "date", [{ key: "equity", name: "Out-of-sample P&L" }], { yFmt: inr, zero: true }), [walk.data]);
@@ -91,7 +102,7 @@ export default function Sweep() {
       const xs = s.grid[a], ys = s.grid[b];
       const z = ys.map((y: any) => xs.map((x: any) => s.rows.find((r: any) => String(r[a]) === String(x) && String(r[b]) === String(y))?.[metric] ?? null));
       const short = RUPEES.has(metric) ? (v: number) => num(v / 1000, 0) + "k" : (v: number) => num(v, 2);
-      return heatmapOption(xs, ys, z, { fmt: (v) => (xs.length > 8 ? short(v) : fmt(v)), xName: BUILDER_PARAMS[a] ?? a, yName: BUILDER_PARAMS[b] ?? b });
+      return heatmapOption(xs, ys, z, { fmt: (v) => (xs.length > 8 ? short(v) : fmt(v)), xName: LABELS[a] ?? a, yName: LABELS[b] ?? b });
     }
     return signedBarOption(s.rows.map((r: any) => String(r[a])), s.rows.map((r: any) => r[metric]), METRICS[metric], fmt);
   }, [s, metric]); // eslint-disable-line
@@ -110,7 +121,7 @@ export default function Sweep() {
             <DataTable rows={kept.data} cols={[
               { key: "name", label: "Strategy", render: (r: any) => <Link to={`/sweep/${r.id}`}>{r.name}</Link> },
               { key: "underlying", label: "Underlying" }, { key: "start", label: "From", render: (r: any) => fdate(r.start) }, { key: "end", label: "To", render: (r: any) => fdate(r.end) },
-              { key: "grid", label: "Swept", render: (r: any) => Object.entries(r.grid).map(([k, v]: any) => `${BUILDER_PARAMS[k] ?? k}: ${v.join(", ")}`).join(" · ") },
+              { key: "grid", label: "Swept", render: (r: any) => Object.entries(r.grid).map(([k, v]: any) => `${LABELS[k] ?? k}: ${v.join(", ")}`).join(" · ") },
             ]} />
           </div>
         )}
@@ -144,7 +155,7 @@ export default function Sweep() {
         {id && sweep.loading && !s && <Loading what="Loading sweep" />}
         {s && !jobId && (
           <div className="row">
-            <div style={{ flex: 1 }}><Tabs tabs={["Sweep", "Walk-forward"]} value={tab} onChange={setTab} /></div>
+            <div style={{ flex: 1 }}><Tabs tabs={["Sweep", "Walk-forward", "Cross-validation"]} value={tab} onChange={setTab} /></div>
             <button className="btn" style={{ marginBottom: 16 }} onClick={toggleKeep} title="Unkept sweeps are removed once 60 newer jobs exist">{s.kept ? "Kept ✓ (click to release)" : "Keep this sweep"}</button>
           </div>
         )}
@@ -186,6 +197,34 @@ export default function Sweep() {
                   </div>
                 )}
                 <p className="muted small">Windows are cut from one full-period run per setting. That is exact for intraday strategies; a positional trade open across a window edge is split between the two windows.</p>
+              </>
+            )}
+          </>
+        )}
+        {s && !jobId && tab === "Cross-validation" && (
+          <>
+            <div className="card">
+              <p className="muted">The sessions are cut into blocks. For every pair of blocks, the best setting is chosen on all the other sessions and scored on that pair, which it never saw. Because each block is tested several times, the results join up into several full-length histories ("paths"), each made only of unseen results. Walk-forward gives one such history; this gives several.</p>
+              <div className="form-grid" style={{ maxWidth: 560 }}>
+                <Field label="Blocks" hint="4 to 16. More blocks means more splits but shorter test periods"><input type="number" min={4} max={16} value={cvOpt.groups} onChange={(e) => setCvOpt({ ...cvOpt, groups: Math.min(16, Math.max(4, +e.target.value || 10)) })} /></Field>
+                <Field label="Embargo (sessions)" hint="Sessions dropped from training on each side of a test block. Only matters for strategies that hold overnight; intraday daily P&L has nothing else to purge"><input type="number" min={0} max={10} value={cvOpt.embargo} onChange={(e) => setCvOpt({ ...cvOpt, embargo: Math.min(10, Math.max(0, +e.target.value || 0)) })} /></Field>
+              </div>
+            </div>
+            {cv.error && <ErrorBox error={cv.error} />}
+            {cv.loading && !cv.data && <Loading />}
+            {cv.data && (
+              <>
+                {cv.data.result && (
+                  <div className="metrics">
+                    <Metric label="Paths that lose" value={num(cv.data.result.path_loss_share * 100, 0, "%")} sub={`of ${cv.data.result.paths} full-length paths`} />
+                    <Metric label="Splits that lose" value={num(cv.data.result.split_loss_share * 100, 0, "%")} sub={`of ${cv.data.result.splits} splits`} />
+                    <Metric label="Median path" value={inr(cv.data.result.path_pnl.median)} sub={`${inr(cv.data.result.path_pnl.min)} to ${inr(cv.data.result.path_pnl.max)}`} />
+                    <Metric label="Best setting, tuned on everything" value={inr(cv.data.result.in_sample_best_total)} sub="the figure a plain sweep shows" />
+                  </div>
+                )}
+                <div className="card"><h2>What cross-validation says</h2><Findings items={cv.data.findings} /></div>
+                {cvChart && <div className="card"><h3>Net P&L of each unseen-data path (₹)</h3><Chart option={cvChart} height={240} label="Net profit and loss of each cross-validation path" />
+                  <p className="muted small">Each bar is a whole-period result stitched from blocks the chosen setting was not tuned on. On intraday strategies there are no overlapping trades to purge; set an embargo for strategies that hold overnight.</p></div>}
               </>
             )}
           </>

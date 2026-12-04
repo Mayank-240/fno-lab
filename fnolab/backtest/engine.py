@@ -319,6 +319,33 @@ class Context:
             self.warn("margin estimated with fallback scan ranges (no exchange risk file before that day for this underlying)")
         return est["total"]
 
+    def book_greeks(self) -> tuple[float, float]:
+        """(net delta in units of the underlying, net vega in rupees per volatility point) of the
+        open positions at the current bar. Reporting only; nothing in the engine acts on it."""
+        delta = vega = 0.0
+        fwd: dict = {}
+        for p in self.positions:
+            signed = p.side * p.qty
+            if p.cp == "FUT":
+                delta += signed
+                continue
+            if p.expiry not in fwd:
+                try:
+                    fwd[p.expiry] = self.forward(p.expiry)
+                except Exception:  # no chain for that expiry today
+                    fwd[p.expiry] = self.spot
+            F, T, call = fwd[p.expiry], self.time_to_expiry(p.expiry), p.cp == "CE"
+            K = np.array([float(p.strike)])
+            iv = bs.implied_vol(np.array([p.mark]), F, K, T, call)[0]
+            if np.isfinite(iv):
+                d, _, _, v = bs.greeks(F, K, T, np.array([iv]), call)
+                delta += signed * float(d[0])
+                vega += signed * float(v[0])
+            else:  # price at or below intrinsic: it behaves like the underlying, or like nothing
+                itm = (F > p.strike) if call else (F < p.strike)
+                delta += signed * ((1.0 if call else -1.0) if itm else 0.0)
+        return delta, vega
+
     def _note_margin(self) -> None:
         if self.track_margin:
             self.day_peak_margin = max(self.day_peak_margin, self.margin_now())
@@ -473,12 +500,13 @@ def run(strategy: Strategy, underlying: str, start: date, end: date, slippage_pc
         ctx._note_margin()  # overnight positions, marked at the close
         ctx._settle_expiring()
         strategy.on_day_end(ctx)
+        net_delta, net_vega = ctx.book_greeks() if ctx.positions else (0.0, 0.0)  # what is carried overnight
         realised_total = sum(p.pnl(p.exit_px) - p.costs for p in ctx.closed)
         open_total = sum(p.pnl() - p.costs for p in ctx.positions)
         equity = realised_total + open_total
         daily.append({"date": pd.Timestamp(d), "pnl": equity - prev_equity, "equity": equity,
                       "open_positions": len(ctx.positions), "spot_close": float(day.spot[-1]),
-                      "margin": ctx.day_peak_margin})
+                      "margin": ctx.day_peak_margin, "net_delta": net_delta, "net_vega": net_vega})
         prev_equity = equity
         if progress and n % 20 == 0:
             progress(n / max(len(days), 1))

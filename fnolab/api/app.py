@@ -122,6 +122,14 @@ def save_strategy(body: SpecBody):
 
 
 def _validate_spec(spec: dict) -> None:
+    if spec.get("data") == "eod":  # daily-bar engine: any NSE symbol with futures and options
+        from fnolab.backtest import eod_engine
+
+        if str(spec.get("underlying", "")).upper() not in {u["symbol"] for u in eod_engine.underlyings()}:
+            raise HTTPException(422, "No NSE F&O data for that symbol.")
+        if not spec.get("legs"):
+            raise HTTPException(422, "Add at least one leg.")
+        return
     if spec.get("underlying") not in config.UNDERLYINGS:
         raise HTTPException(422, "Unknown underlying.")
     try:
@@ -164,7 +172,8 @@ def _result_dir(result_id: str) -> tuple[Path, bool]:
 
 def result_payload(res: runner.Result, result_id: str, saved: bool, notes: str = "") -> dict:
     d, t = res.daily, res.trades
-    daily = d.assign(drawdown=metrics.drawdown(d["equity"]))[["date", "pnl", "equity", "drawdown"]] if len(d) else d
+    keep = ["date", "pnl", "equity", "drawdown"] + [c for c in ("margin", "net_delta", "net_vega") if c in d.columns]
+    daily = d.assign(drawdown=metrics.drawdown(d["equity"]))[keep] if len(d) else d
     monthly = (d.set_index("date")["pnl"].resample("MS").sum().rename("pnl").reset_index()
                .assign(month=lambda x: x["date"].dt.strftime("%Y-%m"))[["month", "pnl"]]) if len(d) else pd.DataFrame()
     bd = {k: v.reset_index().rename(columns={v.index.name or "index": "key"}) for k, v in metrics.breakdowns(t).items()}
@@ -289,13 +298,25 @@ def _forward_dir(fid: str) -> Path:
     return config.FORWARD_DIR / fid
 
 
+def _latest_day(spec: dict) -> date:
+    """Last session with data for this strategy: the minute archive, or the daily F&O file for daily-bar specs."""
+    if spec.get("data") == "eod":
+        from fnolab.backtest import eod_engine
+
+        hit = next((u for u in eod_engine.underlyings() if u["symbol"] == str(spec.get("underlying", "")).upper()), None)
+        if hit is None:
+            raise HTTPException(409, "No daily F&O data for that symbol.")
+        return hit["last"]
+    return minute.trading_days(spec["underlying"])[-1]
+
+
 def _forward_payload(fid: str, full: bool = False) -> dict:
     d = config.FORWARD_DIR / fid
     meta = json.loads((d / "forward.json").read_text())
     res = runner.read_result(d)
     split = research.forward_split(res.daily, res.trades, date.fromisoformat(meta["started"]))
     last = res.daily["date"].iloc[-1] if len(res.daily) else None
-    latest = minute.trading_days(res.spec["underlying"])[-1]
+    latest = _latest_day(res.spec)
     out = {"id": fid, "name": res.spec.get("name"), "underlying": res.spec.get("underlying"), "started": meta["started"],
            "data_through": last, "behind": bool(last is not None and last.date() < latest), "job_id": meta.get("job_id"),
            "baseline": split["baseline"], "forward": split["forward"], "findings": split["findings"]}
@@ -339,7 +360,7 @@ def update_forward(fid: str):
     """Re-run the strategy through the latest session in the archive."""
     d = _forward_dir(fid)
     spec = yaml.safe_load((d / "spec.yaml").read_text())
-    spec["end"] = str(minute.trading_days(spec["underlying"])[-1])
+    spec["end"] = str(_latest_day(spec))
     job_id = jobs.start("backtest", {"spec": spec, "out_dir": str(d)})
     meta = json.loads((d / "forward.json").read_text())
     (d / "forward.json").write_text(json.dumps({**meta, "job_id": job_id}))
@@ -622,7 +643,7 @@ def analyse_portfolio(body: PortfolioBody):
 
 # ---------------------------------------------------------------- feature routers
 # Each module exposes `router` (an APIRouter with full /api/... paths). Missing modules are skipped.
-for _name in ("routes_data", "routes_research", "routes_portfolio"):
+for _name in ("routes_data", "routes_research", "routes_portfolio", "routes_stats", "routes_market"):
     try:
         _mod = __import__(f"fnolab.api.{_name}", fromlist=["router"])
     except ModuleNotFoundError as _e:

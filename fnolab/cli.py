@@ -20,6 +20,8 @@ def main() -> None:
     cs = sub.add_parser("check-stale", help="report how far behind the minute archive is (exit 1 if more than one session)")
     cs.add_argument("--notify", action="store_true", help="also raise a macOS notification when it is behind")
     sub.add_parser("alert-schedule", help="print a launchd schedule for check-stale (installs nothing)")
+    sr = sub.add_parser("schedule-refresh", help="install, remove or inspect the daily 06:30 data refresh (launchd)")
+    sr.add_argument("action", choices=["install", "uninstall", "status"])
     w = sub.add_parser("app", help="start the web app on http://127.0.0.1:8610")
     w.add_argument("--port", type=int, default=8610)
     w.add_argument("--rebuild", action="store_true", help="rebuild the front end first")
@@ -57,6 +59,13 @@ def main() -> None:
         try:
             refresh.run()
         except refresh.Busy as e:
+            sys.exit(str(e))
+    elif a.cmd == "schedule-refresh":
+        from fnolab import schedule
+
+        try:
+            print({"install": schedule.install, "uninstall": schedule.uninstall, "status": schedule.status}[a.action]())
+        except RuntimeError as e:
             sys.exit(str(e))
     elif a.cmd == "status":
         from fnolab.data.status import status_text

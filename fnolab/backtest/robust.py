@@ -124,6 +124,78 @@ def pbo(daily: pd.DataFrame, blocks: int = 8) -> dict | None:
             "oos_loss_share": float((d[:, 1] <= 0).mean())}
 
 
+def _train_mask(t: int, parts: list, test: tuple, embargo: int) -> np.ndarray:
+    """True for sessions used in training: everything outside the test blocks and their embargo."""
+    mask = np.ones(t, dtype=bool)
+    for g in test:
+        lo, hi = parts[g][0], parts[g][-1]
+        mask[max(lo - embargo, 0): min(hi + embargo, t - 1) + 1] = False
+    return mask
+
+
+def cpcv(daily: pd.DataFrame, groups: int = 10, test_groups: int = 2, embargo: int = 0) -> dict | None:
+    """Combinatorial purged cross-validation (Lopez de Prado, 2018) on a sweep's daily P&L.
+
+    The sessions are cut into `groups` blocks in time order. For every choice of
+    `test_groups` blocks as the test set, the setting with the best Sharpe on the
+    remaining sessions is chosen and scored on the test blocks. Each block is tested in
+    several splits, so the test results recombine into several full-length paths.
+
+    `embargo` drops that many sessions on each side of every test block from training.
+    With one P&L number per session and intraday strategies there are no overlapping
+    labels to purge; the embargo only matters for strategies that hold overnight.
+    """
+    m = daily.to_numpy(float)
+    t, n = m.shape
+    if n < 2 or t < groups * 10 or not 1 <= test_groups < groups:
+        return None
+    parts = np.array_split(np.arange(t), groups)
+    splits, per_block = [], {g: [] for g in range(groups)}
+    for test in combinations(range(groups), test_groups):
+        train = m[_train_mask(t, parts, test, embargo)]
+        sd = train.std(axis=0)
+        sharpe = np.where(sd > 0, train.mean(axis=0) / np.where(sd > 0, sd, 1), 0.0)
+        best = int(np.argmax(sharpe))
+        test_rows = np.concatenate([parts[g] for g in test])
+        oos = m[test_rows, best]
+        splits.append({"chosen": best, "oos_pnl": float(oos.sum()), "oos_per_day": float(oos.mean()),
+                       "best_possible": float(m[test_rows].sum(axis=0).max())})
+        for g in test:
+            per_block[g].append(float(m[parts[g], best].sum()))
+    n_paths = min(len(v) for v in per_block.values())
+    paths = [float(sum(per_block[g][j] for g in range(groups))) for j in range(n_paths)]
+    sp = np.array([x["oos_pnl"] for x in splits])
+    chosen = np.array([x["chosen"] for x in splits])
+    counts = np.bincount(chosen, minlength=n)
+    return {
+        "groups": groups, "test_groups": test_groups, "embargo": embargo, "splits": int(len(splits)), "paths": int(n_paths),
+        "split_pnl": [float(v) for v in np.percentile(sp, [5, 50, 95])], "split_loss_share": float((sp <= 0).mean()),
+        "path_pnl": {"min": float(min(paths)), "median": float(np.median(paths)), "max": float(max(paths))},
+        "path_loss_share": float(np.mean(np.array(paths) <= 0)), "path_values": paths,
+        "most_chosen": int(np.argmax(counts)), "most_chosen_share": float(counts.max() / len(splits)),
+        "distinct_chosen": int((counts > 0).sum()), "in_sample_best_total": float(m.sum(axis=0).max()),
+    }
+
+
+def cpcv_findings(c: dict | None, labels: list[str] | None = None) -> list[dict]:
+    if c is None:
+        return [{"level": "info", "headline": "Too little data to cross-validate", "rule": "needs 2 or more settings and about 10 sessions per group"}]
+    lo, mid, hi = c["split_pnl"]
+    f = [{"level": "risk" if c["path_loss_share"] > 0.5 else "good" if c["path_loss_share"] == 0 and c["split_loss_share"] <= 0.2 else "watch",
+          "headline": f"Tuned on the rest and scored on unseen blocks, {c['path_loss_share'] * 100:.0f}% of {c['paths']} full-length paths lose money "
+                      f"(range {inr(c['path_pnl']['min'])} to {inr(c['path_pnl']['max'])}); {c['split_loss_share'] * 100:.0f}% of {c['splits']} individual splits lose",
+          "rule": "good only if no path loses and at most 20% of splits do; risk if most paths lose. On pure noise about half the splits lose "
+                  "on average, but single samples ranged from 9% to 96% in testing and about 1 in 7 noise samples passed the 'good' test, so treat a pass as necessary, not sufficient"},
+         {"level": "info", "headline": f"Unseen-block P&L of the chosen setting: {inr(lo)} to {inr(hi)} (5th to 95th percentile of splits), median {inr(mid)}",
+          "rule": "each split tests 2 blocks the tuning never saw"}]
+    name = labels[c["most_chosen"]] if labels and c["most_chosen"] < len(labels) else f"setting {c['most_chosen'] + 1}"
+    stable = c["most_chosen_share"] >= 0.7
+    f.append({"level": "good" if stable else "watch" if c["most_chosen_share"] >= 0.4 else "risk",
+              "headline": f"The same setting ({name}) won {c['most_chosen_share'] * 100:.0f}% of the training sets; {c['distinct_chosen']} different settings won at least once",
+              "rule": "good at 70% or more: the choice does not depend on which months you happened to tune on"})
+    return f
+
+
 # ---------------------------------------------------------------- findings
 
 

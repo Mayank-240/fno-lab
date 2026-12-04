@@ -85,6 +85,9 @@ def run(spec: dict, progress=None) -> dict:
     hold = exit_.get("hold", "expiry")
     exit_dte = int(exit_.get("dte", 0)) if hold != "expiry" else -1
     legs = spec["legs"]
+    overall = spec.get("overall") or {}
+    overall_sl, overall_tgt = overall.get("sl_rupees"), overall.get("target_rupees")
+    move_to_cost = bool(overall.get("move_sl_to_cost"))
 
     days = sorted(df["d"].unique())
     day_index = {d: i for i, d in enumerate(days)}
@@ -141,7 +144,9 @@ def run(spec: dict, progress=None) -> dict:
     for n, d in enumerate(in_range):
         g = by_day[d]
         spot = float(spot_close[d])
-        # 1. manage what is open: stops, timed exit, expiry settlement
+        # 1. manage what is open: stops, targets, timed exit, expiry settlement. Everything is judged
+        #    on today's closing price; a stop moved today (trailing, move-to-cost) takes effect tomorrow.
+        stopped_groups: set = set()
         for p in list(open_pos):
             q = quote(g, p["expiry"], p["strike"], p["type"])
             last_day = eff.get(p["expiry"]) == d or p["expiry"] <= d
@@ -156,11 +161,33 @@ def run(spec: dict, progress=None) -> dict:
                 close(p, d, p["mark"], "contract vanished", True)
                 continue
             p["mark"] = float(q["px"])
+            p["stale_now"] = bool(q["stale"])
             left = dte(d, p["expiry"])
             if p["sl"] is not None and (p["mark"] - p["sl"]) * p["sgn"] <= 0:
+                stopped_groups.add(p["group"])
                 close(p, d, p["mark"], "stop-loss (close)", bool(q["stale"]))
+            elif p["target"] is not None and (p["mark"] - p["target"]) * p["sgn"] >= 0:
+                close(p, d, p["mark"], "target (close)", bool(q["stale"]))
             elif exit_dte >= 0 and left is not None and left <= exit_dte:
                 close(p, d, p["mark"], "time exit", bool(q["stale"]))
+            elif p["trail_pct"]:  # tighten only, from the best close so far
+                p["best"] = min(p["best"], p["mark"]) if p["sgn"] < 0 else max(p["best"], p["mark"])
+                level = _round(p["best"] * (1 - p["sgn"] * p["trail_pct"] / 100))
+                p["sl"] = level if p["sl"] is None else (min(p["sl"], level) if p["sgn"] < 0 else max(p["sl"], level))
+        if move_to_cost:
+            for p in open_pos:
+                if p["group"] in stopped_groups:
+                    p["sl"] = p["entry_price"]
+        # overall rupee stop / target on the whole structure (gross, like the minute engine)
+        if (overall_sl or overall_tgt) and open_pos:
+            g_id = open_pos[0]["group"]
+            pnl = sum((p["exit_price"] - p["entry_price"]) * p["sgn"] * p["qty"] for p in closed if p["group"] == g_id) + \
+                sum((p["mark"] - p["entry_price"]) * p["sgn"] * p["qty"] for p in open_pos)
+            reason = "overall stop-loss (close)" if overall_sl and pnl <= -abs(overall_sl) else \
+                "overall target (close)" if overall_tgt and pnl >= abs(overall_tgt) else None
+            if reason:
+                for p in list(open_pos):
+                    close(p, d, p["mark"], reason, p.get("stale_now", False))
         # 2. enter the next cycle, once per expiry, only when flat
         if not open_pos:
             for e in monthlies:
@@ -194,6 +221,8 @@ def run(spec: dict, progress=None) -> dict:
                          "lots": lots, "lot_size": lot, "qty": lots * lot,
                          "entry_time": pd.Timestamp(d) + pd.Timedelta(hours=15, minutes=30), "entry_price": px, "mark": px,
                          "sl": _round(px * (1 - sgn * float(leg["sl_pct"]) / 100)) if leg.get("sl_pct") else None,
+                         "target": _round(px * (1 + sgn * float(leg["target_pct"]) / 100)) if leg.get("target_pct") else None,
+                         "trail_pct": float(leg["trail_pct"]) if leg.get("trail_pct") else None, "best": px,
                          "costs": 0.0, "spot_at_entry": spot, "stale_fills": int(bool(q["stale"])), "lot_source": "bhavcopy"}
                     p["costs"] += charge(kind, sgn, px, p["qty"], d)
                     next_id += 1

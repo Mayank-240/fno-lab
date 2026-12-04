@@ -43,6 +43,12 @@ def clear_data_caches() -> None:
     import fnolab.data.span as span
 
     span.clear_cache()
+    import fnolab.data.participants as participants
+
+    for n in dir(participants):
+        fn = getattr(participants, n)
+        if hasattr(fn, "cache_clear"):
+            fn.cache_clear()
     if hasattr(rules, "_index_closes"):
         rules._index_closes.cache_clear()
 

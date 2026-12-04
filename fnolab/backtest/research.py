@@ -163,6 +163,48 @@ def combine(runs: list[dict], capital: float | None = None) -> dict:
     worst = total.nsmallest(1)
     f.append(("info", f"Worst combined day {inr(float(worst.iloc[0]))} on {worst.index[0]:%d %b %Y}", "all strategies on the same day"))
     out["findings"] = [{"level": a, "headline": b, "rule": c} for a, b, c in f]
+    g = book_greeks(runs)
+    out["greeks"] = {k: v for k, v in g.items() if k not in ("series", "findings")}
+    return out
+
+
+def book_greeks(runs: list[dict], max_abs_delta: float | None = None, max_abs_vega: float | None = None) -> dict:
+    """End-of-day net delta and vega of several runs held together, with optional limits.
+
+    This REPORTS what the book carried overnight; nothing was enforced during the backtests.
+    Intraday-only strategies are flat at the close and contribute zero.
+    """
+    have = [r for r in runs if "net_delta" in r["daily"].columns]
+    missing = [r["name"] for r in runs if "net_delta" not in r["daily"].columns]
+    if not have:
+        return {"available": False, "missing": missing, "series": pd.DataFrame(), "findings": [
+            {"level": "info", "headline": "Greeks are not available for runs saved before this feature", "rule": "re-run and save them to see the book's delta and vega"}]}
+    delta = pd.DataFrame({r["name"]: r["daily"].set_index("date")["net_delta"] for r in have}).sort_index().fillna(0.0).sum(axis=1)
+    vega = pd.DataFrame({r["name"]: r["daily"].set_index("date")["net_vega"] for r in have}).sort_index().fillna(0.0).sum(axis=1)
+    out = {"available": True, "missing": missing,
+           "series": pd.DataFrame({"date": delta.index, "net_delta": delta.values, "net_vega": vega.values}),
+           "peak_abs_delta": float(delta.abs().max()), "peak_abs_delta_day": delta.abs().idxmax(),
+           "peak_abs_vega": float(vega.abs().max()), "peak_abs_vega_day": vega.abs().idxmax(),
+           "days_with_overnight_risk": int(((delta != 0) | (vega != 0)).sum()), "days": int(len(delta))}
+    f = []
+    if out["days_with_overnight_risk"] == 0:
+        f.append(("info", "Nothing was carried overnight: every strategy was flat at each close", "delta and vega are measured at the close, so intraday-only books show zero"))
+    for name, series, limit, unit in (("delta", delta, max_abs_delta, " units of the underlying"), ("vega", vega, max_abs_vega, " rupees per volatility point")):
+        if limit is None:
+            continue
+        breach = series[series.abs() > limit]
+        out[f"{name}_breach_days"] = int(len(breach))
+        if len(breach):
+            worst = breach.abs().idxmax()
+            out[f"{name}_worst_breach"] = {"date": worst, "value": float(series[worst])}
+            f.append(("risk" if len(breach) > 0.1 * len(series) else "watch",
+                      f"Net {name} was beyond the limit of {limit:,.0f} on {len(breach)} of {len(series)} closes; the furthest was {series[worst]:,.0f}{unit} on {worst:%d %b %Y}",
+                      "watch on any breach, risk if more than 10% of closes. Reported after the fact: the backtests did not enforce it"))
+        else:
+            f.append(("good", f"Net {name} stayed within the limit of {limit:,.0f} at every close (peak {series.abs().max():,.0f})", "no close beyond the limit"))
+    if missing:
+        f.append(("info", f"Left out, saved before Greeks were recorded: {', '.join(missing)}", "re-run and save them to include them"))
+    out["findings"] = [{"level": a, "headline": b, "rule": c} for a, b, c in f]
     return out
 
 

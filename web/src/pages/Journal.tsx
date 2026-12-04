@@ -42,7 +42,7 @@ export default function Journal() {
       {err && <ErrorBox error={err} />}
       {!parsed && !res && (
         <div className="card empty"><p><b>No tradebook loaded.</b> A CSV or Excel export with one row per fill: trading symbol (for example NIFTY26DEC25000CE), time, buy or sell, quantity and price.</p>
-          <p className="muted small">Only NIFTY, BANKNIFTY and SENSEX contracts can be matched, because those are the ones with minute data. The file stays on this machine.</p></div>
+          <p className="muted small">Fill quality is measured for NIFTY, BANKNIFTY and SENSEX contracts, which have minute data. Stock and other index F&O trades are still read for P&L and charges. The file stays on this machine.</p></div>
       )}
       {parsed && (
         <div className="card" style={{ marginBottom: 16 }}>
@@ -62,7 +62,7 @@ export default function Journal() {
       {res && (
         <div className="stack">
           <div className="metrics">
-            <Metric label="Fills" value={num(s.fills, 0)} sub={`${num(s.matched ?? 0, 0)} matched to a minute bar`} />
+            <Metric label="Fills" value={num(s.fills, 0)} sub={`${num(s.matched ?? 0, 0)} matched to a minute bar${s.no_minute_data ? `, ${num(s.no_minute_data, 0)} without minute data` : ""}`} />
             <Metric label="Cost against mid-range" value={s.avg_adverse_pct != null ? signed(s.avg_adverse_pct, 2, "%") : "–"} sub={s.adverse_rupees != null ? `${inr(s.adverse_rupees)} in total` : "no matched fills"} />
             <Metric label="Round trips" value={num(s.round_trips ?? 0, 0)} sub={s.win_rate_pct != null ? `${pct(s.win_rate_pct)} winners` : undefined} />
             <Metric label="Gross P&L" value={inr(s.gross_pnl)} cls={signClass(s.gross_pnl)} />

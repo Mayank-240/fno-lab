@@ -195,10 +195,11 @@ def ingest(since: str | None = None, fo_since: str | None = None, log=print) -> 
         download(kind, start, log=log)
         compact(kind, log)
     # corporate actions (NSE) and SENSEX lot sizes (BSE): both whole-market files
-    from fnolab.data import actions, bse, span
+    from fnolab.data import actions, bse, participants, span
 
-    # ... and NSE Clearing's SPAN risk file (latest in full, history sampled monthly)
-    for step in (actions.ingest, bse.ingest, span.ingest):
+    # ... NSE Clearing's SPAN risk file (latest in full, history sampled monthly) and the
+    # participant-wise open interest file
+    for step in (actions.ingest, bse.ingest, span.ingest, participants.ingest):
         try:
             step(log)
         except Exception as e:  # a side download must never sink the main ingest

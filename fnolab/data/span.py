@@ -6,8 +6,8 @@ Two things are kept from them:
   * contracts-<date>.parquet - for the LATEST file only: every contract's 16-scenario
     risk array, so margin for positions you hold today is the exchange's own arithmetic.
 
-Files are about 10 MB zipped and 50 MB of XML, so history is sampled (first session of
-each month), downloaded one at a time with pauses, parsed and discarded.
+Files are 3-10 MB zipped and up to 50 MB of XML, so history is sampled (first session of
+each month, from 2018), downloaded one at a time with pauses, parsed and discarded.
 File layout and the SPAN arithmetic were cross-checked against the MIT-licensed
 `marginism` package (github.com/marketcalls/marginism); no code is copied from it.
 """
@@ -136,14 +136,28 @@ def sample_dates(sessions: list[date], since: date) -> list[date]:
     return out
 
 
-def ingest(log=print, since: date = date(2021, 1, 1), pause: float = 2.0, limit: int | None = None) -> dict:
-    """Bring params.parquet up to date and refresh the latest contract table."""
+def all_sessions() -> list[date]:
+    """NSE sessions: the index file's dates (2021 on) plus, before that, the minute archive's days."""
     from fnolab.data.status import nse_sessions
+
+    days = set(nse_sessions())
+    try:
+        from fnolab.data.minute import trading_days
+
+        first = min(days) if days else date.max
+        days |= {d for d in trading_days("NIFTY") if d < first}
+    except Exception:  # no minute cache: history simply starts with the index file
+        pass
+    return sorted(days)
+
+
+def ingest(log=print, since: date = date(2018, 1, 1), pause: float = 2.0, limit: int | None = None) -> dict:
+    """Bring params.parquet up to date and refresh the latest contract table."""
 
     span_dir().mkdir(parents=True, exist_ok=True)
     have = pd.read_parquet(_params_file()) if _params_file().exists() else pd.DataFrame()
     done = set(pd.to_datetime(have["d"]).dt.date) if len(have) else set()
-    sessions = nse_sessions()
+    sessions = all_sessions()
     todo = [d for d in sample_dates(sessions, since) if d not in done]
     latest = sessions[-1] if sessions else None
     if limit:

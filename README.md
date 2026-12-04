@@ -30,6 +30,9 @@ Front-end development with hot reload: keep `uv run fnolab app` running, then in
 
 ## Keep data fresh
 
+A launchd job (`com.fnolab.refresh`) runs the refresh every day at 06:30 and logs to
+`data/refresh-schedule.log`. `uv run fnolab schedule-refresh status|uninstall|install` manages it.
+
 ```bash
 uv run fnolab cache        # after marketdata_service has updated the minute archive
 uv run fnolab eod          # download new NSE daily files (stocks, indices, F&O)
@@ -47,13 +50,14 @@ trading day under `data/minute` (about 3 GB) so a backtest reads a couple of MB 
 |---|---|
 | Overview | Data coverage, staleness banner, one-click **Refresh data** (rebuilds the minute cache and downloads NSE/BSE daily files) |
 | Backtest | Strategy builder and results: equity, trust checks, breakdowns, trade log with a click-through minute chart, margin estimate, notes, print/PDF |
-| Parameter sweep | One or two settings varied in parallel; **Walk-forward** tab re-scores the sweep on unseen windows; sweeps can be kept |
-| Saved runs | Saved results; tick several to see them traded together as one book (combined drawdown, correlation, margin) |
+| Parameter sweep | One or two settings varied in parallel; **Walk-forward** and **Cross-validation** tabs re-score the sweep on unseen data; sweeps can be kept |
+| Saved runs | Saved results; tick several to see them traded together as one book (combined drawdown, correlation, margin, overnight net delta and vega against limits you set) |
 | Forward tests | Paper tracking: a strategy followed on data that arrived after a commit date, against its backtest |
 | Trade journal | Upload a broker tradebook; fills are matched to minute bars to measure real slippage and P&L after charges |
 | Screener | Whole-market table (returns, trend, volatility, IV percentile, OI build-up) with filters and presets |
 | Stock analysis | Trend, risk, F&O picture, official splits/bonuses/dividends |
 | Volatility | Implied vs realised, smile and skew, term structure, behaviour around events |
+| Participant positions | Daily FII, DII, Pro and Client index futures and options positions from NSE Clearing, 2018 onward |
 | Portfolio review | Findings, mix, risk, what-if edits, index-move stress, F&O payoff; file upload or read-only import from Kite |
 | Data and rules | Charges, lot sizes, gaps |
 
@@ -97,17 +101,17 @@ Every option beyond the basics is off by default, so older strategy files give t
     in that file; 2% (index) and 3.5% (stock) of notional are assumed and unverified.
   - *Margin estimate* (backtests): SPAN's 16 scenarios re-priced with Black-76, using the
     exchange's scan ranges from the latest sampled file dated before the trade day (sampled
-    monthly from 2021). Against the exchange's own arrays on 4 Dec 2026 it was within 1-3% for a
+    monthly from 2018; NIFTY's range was 7.1% before March 2020 and 19.7% in April 2020). Against the exchange's own arrays on 4 Dec 2026 it was within 1-3% for a
     future, a straddle and a strangle, and within about 12% for spreads. The NSE Clearing file covers SENSEX
-    too. Before 2021 and for MCX it uses the fallback values in `fnolab/reference/margin.yaml` and says so.
+    too. For MCX it uses the fallback values in `fnolab/reference/margin.yaml` and says so.
   - Backtest margin leaves out the premium you receive on short options (you hold it as cash);
     the exchange figure adds it. The portfolio screen shows both.
 - Sessions that do not open at 09:15 (Muhurat trading) are skipped for the indices.
 - Before February 2019 NIFTY had no weekly options, so the `weekly` rule picks the monthly contract.
 - **MCX**: the reference price is the future each option settles into; multipliers and some
   charges come from broker pages (see `fnolab/reference/mcx.yaml`), so treat rupee figures with care.
-- **Daily-bar stock mode**: entries, exits and stops happen at the close only; physical delivery
-  at expiry is not modelled.
+- **Daily-bar stock mode**: entries, exits, stops, targets and trailing stops act on closing
+  prices only; physical delivery at expiry is not modelled.
 
 ## How sure is a result
 

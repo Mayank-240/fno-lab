@@ -213,10 +213,10 @@ def test_journal_matches_fills_to_minute_data():
     rows = [{"symbol": "NIFTY2610626200CE", "time": "2026-01-02 09:20:13", "side": "sell", "qty": 65, "price": 72.15},
             {"symbol": "NIFTY2610626200CE", "time": "2026-01-02 09:30:02", "side": "buy", "qty": 65, "price": 90.75},
             {"symbol": "NIFTY26JANFUT", "time": "2026-01-02 10:00:00", "side": "BUY", "qty": 65, "price": 1.0},
-            {"symbol": "RELIANCE26JAN1400CE", "time": "2026-01-02 10:00:00", "side": "BUY", "qty": 500, "price": 10}]
+            {"symbol": "NOSUCHCO26JAN1400CE", "time": "2026-01-02 10:00:00", "side": "BUY", "qty": 500, "price": 10}]
     j = _strict(c.post("/api/journal/analyse", json={"rows": rows}))
     s = j["summary"]
-    assert s["fills"] == 4 and s["recognised"] == 3 and s["unknown_symbols"] == ["RELIANCE26JAN1400CE"]
+    assert s["fills"] == 4 and s["recognised"] == 3 and s["unknown_symbols"] == ["NOSUCHCO26JAN1400CE"]
     assert s["matched"] == 2 and s["outside_range"] == 1 and s["round_trips"] == 1
     assert s["gross_pnl"] == pytest.approx((72.15 - 90.75) * 65) and s["costs"] > 40
     f0 = j["fills"][0]
@@ -225,3 +225,17 @@ def test_journal_matches_fills_to_minute_data():
     csv = "Trade Report\n\nsymbol,trade_type,quantity,price,order_execution_time\nNIFTY2610626200CE,sell,65,72.15,2026-01-02T09:20:13\n"
     p = _strict(c.post("/api/journal/parse", files={"file": ("tb.csv", csv.encode(), "text/csv")}))
     assert p["mapping"] == {"symbol": "symbol", "time": "order_execution_time", "side": "trade_type", "qty": "quantity", "price": "price"}
+
+
+def test_forward_test_for_a_daily_bar_strategy(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FORWARD_DIR", tmp_path / "forward")
+    spec = {"name": "RELIANCE strangle", "data": "eod", "underlying": "RELIANCE", "start": "2026-03-01", "end": "2026-12-04",
+            "capital": 500000, "slippage_pct": 0.5, "costs": True, "entry": {"dte": [15]}, "exit": {"hold": "expiry", "dte": 0},
+            "legs": [{"side": "SELL", "type": t, "expiry": "monthly", "strike": {"by": "pct_otm", "value": 5}, "lots": 1, "sl_pct": 100} for t in ("CE", "PE")]}
+    job = c.post("/api/eod-backtests", json={"spec": spec}).json()["job_id"]
+    assert _wait(job)["status"] == "done"
+    fid = c.post("/api/forward", json={"result_id": job, "started": "2026-09-01"}).json()["id"]
+    f = _strict(c.get(f"/api/forward/{fid}"))
+    assert f["forward"]["sessions"] > 20 and f["behind"] is False
+    assert _wait(c.post(f"/api/forward/{fid}/update").json()["job_id"])["status"] == "done"
+    assert len(_strict(c.get("/api/forward"))) == 1
