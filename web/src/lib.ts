@@ -1,0 +1,105 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+// ------------------------------------------------------------------ api
+export type Any = any; // eslint-disable-line
+
+async function handle(r: Response) {
+  if (r.ok) return r.json();
+  let msg = `${r.status} ${r.statusText}`;
+  try {
+    const j = await r.json();
+    if (j?.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+  } catch { /* not json */ }
+  throw new Error(msg);
+}
+export const api = {
+  get: (path: string) => fetch(`/api${path}`).then(handle),
+  post: (path: string, body?: unknown) =>
+    fetch(`/api${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) }).then(handle),
+  del: (path: string) => fetch(`/api${path}`, { method: "DELETE" }).then(handle),
+  upload: (path: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetch(`/api${path}`, { method: "POST", body: fd }).then(handle);
+  },
+};
+
+export function useFetch<T = Any>(path: string | null, deps: unknown[] = []) {
+  const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: !!path });
+  const reload = useCallback(() => {
+    if (!path) return setState({ loading: false });
+    let live = true;
+    setState((s) => ({ ...s, loading: true, error: undefined }));
+    api.get(path).then((data) => live && setState({ data, loading: false }), (e) => live && setState({ error: e.message, loading: false }));
+    return () => { live = false; };
+  }, [path, ...deps]); // eslint-disable-line
+  useEffect(() => reload(), [reload]);
+  return { ...state, reload };
+}
+
+export type Job = { id: string; status: "running" | "done" | "error"; progress: number; error?: string };
+
+/** Poll a job until it finishes. */
+export function useJob(jobId: string | null, onDone: (j: Job) => void) {
+  const [job, setJob] = useState<Job | null>(null);
+  const cb = useRef(onDone);
+  cb.current = onDone;
+  useEffect(() => {
+    if (!jobId) return setJob(null);
+    let live = true;
+    let timer: number;
+    const tick = () =>
+      api.get(`/jobs/${jobId}`).then((j: Job) => {
+        if (!live) return;
+        setJob(j);
+        if (j.status === "running") timer = window.setTimeout(tick, 600);
+        else cb.current(j);
+      }, (e) => live && setJob({ id: jobId, status: "error", progress: 0, error: e.message }));
+    tick();
+    return () => { live = false; clearTimeout(timer); };
+  }, [jobId]);
+  return job;
+}
+
+export function useLocal<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : initial; } catch { return initial; }
+  });
+  const set = (x: T) => { setV(x); try { localStorage.setItem(key, JSON.stringify(x)); } catch { /* ignore */ } };
+  return [v, set];
+}
+
+// ------------------------------------------------------------------ formatting
+const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const inrFmt = (d: number) => new Intl.NumberFormat("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+const F0 = inrFmt(0), F2 = inrFmt(2), F1 = inrFmt(1);
+
+/** ₹12,34,567 with a true minus sign. */
+export function inr(x: unknown, decimals = 0): string {
+  if (!isNum(x)) return "–";
+  const body = (decimals === 2 ? F2 : decimals === 1 ? F1 : F0).format(Math.abs(x));
+  return (x < 0 ? "−" : "") + "₹" + body;
+}
+export function num(x: unknown, decimals = 2, suffix = ""): string {
+  if (!isNum(x)) return "–";
+  const f = decimals === 0 ? F0 : decimals === 1 ? F1 : decimals === 2 ? F2 : inrFmt(decimals);
+  return (x < 0 ? "−" : "") + f.format(Math.abs(x)) + suffix;
+}
+export const pct = (x: unknown, d = 1) => num(x, d, "%");
+export const signed = (x: unknown, d = 1, suffix = "") => (isNum(x) ? (x > 0 ? "+" : "") + num(x, d, suffix) : "–");
+/** Compact rupee axis labels: 1.2L, 3.4Cr. */
+export function compact(x: number): string {
+  const a = Math.abs(x), s = x < 0 ? "−" : "";
+  if (a >= 1e7) return `${s}${+(a / 1e7).toFixed(1)}Cr`;
+  if (a >= 1e5) return `${s}${+(a / 1e5).toFixed(1)}L`;
+  if (a >= 1e3) return `${s}${+(a / 1e3).toFixed(1)}k`;
+  return `${s}${+a.toFixed(1)}`;
+}
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-01-02" -> "02 Jan 2026"; "2026-01-02T09:20:00" -> "02 Jan 2026 09:20". No Date object: these are IST wall-clock strings. */
+export function fdate(s: unknown): string {
+  if (typeof s !== "string" || s.length < 10) return "–";
+  const d = `${s.slice(8, 10)} ${MON[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}`;
+  return s.length >= 16 ? `${d} ${s.slice(11, 16)}` : d;
+}
+export const signClass = (x: unknown) => (isNum(x) ? (x > 0 ? "up" : x < 0 ? "down" : "") : "");

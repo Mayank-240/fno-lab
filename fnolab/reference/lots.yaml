@@ -1,0 +1,14 @@
+# Fallback lot sizes, used only when an exchange file has no entry for the contract.
+# NSE's F&O bhavcopy carries every contract's lot size from 2024, and BSE's derivatives
+# bhavcopy is sampled for SENSEX, so these rows matter mainly for NIFTY before 2024.
+# Keyed by contract expiry: the last row whose date is <= the expiry applies.
+# Points P&L never depends on this file. Reviewed 2026-12-04.
+NIFTY:
+  - [2015-11-01, 75]     # source: Zerodha bulletin 2021-04-30 (April-June 2021 contracts "continue to have a lot size of 75"); start date UNVERIFIED but before this data begins
+  - [2021-07-01, 50]     # source: NSE circular NSE/FAOP/47854 of 2021-03-31, effective from July 2021 expiry (Zerodha bulletin 2021-04-30)
+BANKNIFTY:
+  - [2025-01-01, 30]     # UNVERIFIED; NSE bhavcopy covers every BANKNIFTY contract in this data anyway
+SENSEX:
+  - [2023-05-15, 10]     # source: Business Standard 2023-05-15 (BSE relaunch, lot cut from 15 to 10)
+  - [2025-01-01, 20]     # source: Zerodha bulletin 2024-10-19 (new contracts from 2024-11-20); confirmed by BSE derivatives bhavcopy on every sampled session 2025-06-17 to 2026-10-21
+  - [2027-01-01, 25]     # UNVERIFIED single source: Fyers notice (lot 25 from January 2027 expiry, effective 2026-10-30). The BSE file overrides this once ingested.

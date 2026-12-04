@@ -1,0 +1,33 @@
+# Scheduled market events, used by "skip event days" and the event breakdown.
+# Add or correct dates freely. Reviewed 2026-12-04.
+Union Budget:              # UNVERIFIED except where noted (dates from memory; 2026-02-01 was a Sunday session, confirmed by NSE files)
+  - 2018-02-01
+  - 2019-02-01
+  - 2019-07-05
+  - 2020-02-01
+  - 2021-02-01
+  - 2022-02-01
+  - 2023-02-01
+  - 2024-02-01
+  - 2024-07-23
+  - 2025-02-01
+  - 2026-02-01
+General election result:   # UNVERIFIED (from memory)
+  - 2019-05-23
+  - 2024-06-04
+RBI policy:                # decision (last) day of each MPC meeting. Only dates a source confirmed; 2018-2021, 2023 and 2024 are NOT filled in.
+  - 2022-02-10             # source: RBI press-release archive (resolution for 8-10 Feb 2022)
+  - 2022-12-07             # source: RBI press-release archive (resolution for 5-7 Dec 2022)
+  - 2025-02-07             # source: RBI MPC resolution, 5-7 Feb 2025
+  - 2025-04-09             # source: RBI MPC resolution, 7-9 Apr 2025
+  - 2025-06-06             # source: RBI MPC resolution, 4-6 Jun 2025
+  - 2025-08-06             # source: RBI MPC resolution, 4-6 Aug 2025
+  - 2025-10-01             # source: RBI MPC resolution, 29 Sep - 1 Oct 2025
+  - 2025-12-05             # source: RBI MPC minutes, 3-5 Dec 2025
+  - 2026-02-06             # source: secondary report of the 4-6 Feb 2026 meeting
+  - 2026-04-08             # source: RBI press release 2026-03-23, MPC schedule for 2026-27
+  - 2026-06-05             # source: same schedule
+  - 2026-08-05             # source: same schedule
+  - 2026-10-07             # source: same schedule
+  - 2026-12-04             # source: same schedule
+  - 2027-02-05             # source: same schedule

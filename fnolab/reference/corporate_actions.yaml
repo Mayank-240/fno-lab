@@ -1,0 +1,6 @@
+# Manual overrides for split/bonus adjustment. These win over both the exchange's
+# corporate-actions file and the gap inference.
+#   factor = old shares / new shares (1:1 bonus or 2-for-1 split = 0.5)
+#   factor: 1 cancels an adjustment on that date.
+360ONE:
+  - [2023-03-02, 0.25]   # 1:2 split plus 1:1 bonus on the same ex-date; missing from the exchange file. From memory, consistent with the -72% gap. UNVERIFIED

@@ -1,0 +1,31 @@
+# Margin ESTIMATE used inside backtests: a scenario scan in the style of SPAN plus exposure margin.
+#
+# Where NSE Clearing's risk-parameter files are available (sampled monthly from 2021, see
+# fnolab/data/span.py) the price and volatility scan ranges come from the exchange file
+# dated before the trade day, and the values below are NOT used. The file also carries SENSEX
+# and BANKEX. The values below are the fallback for dates before 2021 and for MCX.
+#
+#   price_scan_pct:  underlying move scanned up and down
+#   vol_scan_abs:    implied volatility moved up and down by this many points (0.04 = 4 points)
+#   exposure_pct:    exposure margin on the notional of short options and futures
+#   extreme_mult / extreme_cover: the two extreme scenarios move the price by
+#                    extreme_mult x the scan range and count extreme_cover of the loss
+index:
+  price_scan_pct: 9.3     # NSE file of 2026-12-04 for NIFTY and BANKNIFTY; fallback for other dates
+  vol_scan_abs: 0.04      # same file
+  exposure_pct: 2.0       # source: NSE equity-derivatives margins page (extreme loss margin, index), read 2026-12-04
+stock:
+  price_scan_pct: 14.2    # RELIANCE in the 2026-12-04 file; varies by stock
+  vol_scan_abs: 0.10
+  exposure_pct: 3.5       # UNVERIFIED
+commodity:
+  price_scan_pct: 10.0    # UNVERIFIED: MCX files are not ingested
+  vol_scan_abs: 0.04
+  exposure_pct: 1.0       # UNVERIFIED
+extreme_mult: 2.0         # inferred from the file's futures risk arrays (2 x scan range x 35%)
+extreme_cover: 0.35
+expiry_day_elm:           # extra extreme-loss margin on SHORT INDEX OPTIONS on their expiry day
+  pct: 2.0                # source: NSE circular of 21 Oct 2024 as reported by Zerodha, Angel One, Fyers
+  from: 2024-11-20        # not applied to earlier dates
+# Not modelled: NSE's 3% rate for deep out-of-the-money short index options and 5% for contracts
+# more than nine months out.

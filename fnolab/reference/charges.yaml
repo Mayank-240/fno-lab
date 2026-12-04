@@ -1,0 +1,47 @@
+# Statutory and broker charges, each with the date it took effect.
+# Rates are fractions (0.001 = 0.1%). Every row says where it came from; rows marked
+# UNVERIFIED are from memory of the published schedules. Reviewed 2026-12-04.
+# Still worth a glance against a recent contract note.
+brokerage_per_order: 20        # your broker's flat fee per executed order; set to match your plan
+gst: 0.18                      # on brokerage + exchange transaction charge + SEBI fee. UNVERIFIED (unchanged since GST began, July 2017)
+sebi_fee: 0.000001             # Rs 10 per crore of turnover. source: NSE "SEBI turnover fees, STT and other levies" page, read 2026-12-04
+stamp_duty:                    # buy side only. source: Ministry of Finance press release / Zerodha bulletin, uniform rates from 2020-07-01
+  OPT: 0.00003                 #   0.003% on premium
+  FUT: 0.00002                 #   0.002% on traded value
+                               #   before 2020-07-01 stamp duty varied by state; these rates are applied to earlier dates too (not modelled)
+stt:
+  OPT_sell:                    # on premium, sell side
+    - [2018-01-01, 0.0005]     # UNVERIFIED (0.05%, in force since 2016 per memory)
+    - [2023-04-01, 0.000625]   # source: Finance Act 2023 (25% rise), ICICI Direct STT explainer
+    - [2024-10-01, 0.001]      # source: Budget 2024; Zerodha Z-Connect, 2024-10-01
+    - [2026-04-01, 0.0015]     # source: Budget 2026; Zerodha bulletin 2026-04-01, Income Tax Dept clarification
+  FUT_sell:                    # on traded value, sell side
+    - [2018-01-01, 0.0001]     # UNVERIFIED (0.01%)
+    - [2023-04-01, 0.000125]   # source: Finance Act 2023 (25% rise), ICICI Direct STT explainer
+    - [2024-10-01, 0.0002]     # source: Budget 2024; Zerodha Z-Connect, 2024-10-01
+    - [2026-04-01, 0.0005]     # source: Budget 2026; Zerodha bulletin 2026-04-01
+  OPT_exercise:                # long options that settle in the money, on INTRINSIC value
+    - [2018-01-01, 0.00125]    # source: NSE equity-derivatives STT page (0.125%, on intrinsic value from 2019-09-01).
+                               #   Before 2019-09-01 it was charged on the full settlement value, which is NOT modelled:
+                               #   long in-the-money options held to expiry in 2018 - Aug 2019 are under-charged here.
+    - [2026-04-01, 0.0015]     # source: Budget 2026; Business Standard 2026-02-01
+exchange_txn:                  # options on premium, futures on traded value
+  NSE:
+    OPT:
+      - [2018-01-01, 0.0005]     # UNVERIFIED (0.05% standard rate before 2023)
+      - [2023-01-01, 0.00053]    # rate source: Zerodha bulletin 2023-04-03 (0.053% -> 0.05%); start date UNVERIFIED (NSE's 6% increase, rolled back per NSE press release of 2023-03-23)
+      - [2023-04-01, 0.0005]     # source: Zerodha bulletin 2023-04-03
+      - [2024-04-01, 0.000495]   # source: Zerodha bulletin 2024-03-15
+      - [2024-10-01, 0.0003503]  # source: Zerodha bulletin 2024-09-28; HDFC Securities notice
+    FUT:
+      - [2018-01-01, 0.000019]   # UNVERIFIED (0.0019% standard rate before 2023)
+      - [2023-01-01, 0.00002]    # rate source: Zerodha bulletin 2023-04-03 (0.002% -> 0.0019%); start date UNVERIFIED
+      - [2023-04-01, 0.000019]   # source: Zerodha bulletin 2023-04-03
+      - [2024-04-01, 0.0000188]  # source: Zerodha bulletin 2024-03-15
+      - [2024-10-01, 0.0000173]  # source: Zerodha bulletin 2024-09-28; Fyers notice
+  BSE:
+    OPT:
+      - [2018-01-01, 0.000495]   # UNVERIFIED (Zerodha's Oct 2024 table shows 0.0495% as the prior rate; no SENSEX minute data falls here)
+      - [2024-10-01, 0.000325]   # source: Zerodha Z-Connect 2024-10-01; Business Standard 2024-09-27 (Rs 3,250 per crore of premium, Sensex and Bankex options)
+    FUT:
+      - [2018-01-01, 0.0]        # source: Zerodha Z-Connect 2024-10-01 (BSE equity futures: nil before and after)

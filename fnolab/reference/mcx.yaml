@@ -1,0 +1,41 @@
+# MCX reference data. Every row says where it came from. Rows marked UNVERIFIED were
+# not confirmed against a source and should be checked against a contract note.
+# Sources are broker and news pages, not MCX's own specification sheets.
+
+# Rupees of P&L per 1.00 move in the quoted price, per lot (lot size / quotation unit).
+# Applied to the whole history: changes to lot sizes before 2026 were NOT researched.
+multiplier:
+  CRUDEOIL: 100      # 100 barrels, quoted per barrel. algotest.in/blog/mcx-lot-size, fyers School of Stocks
+  NATURALGAS: 1250   # 1,250 mmBtu, quoted per mmBtu. same sources
+  GOLD: 100          # 1 kg, quoted per 10 g. 5paisa finschool, icicidirect iLearn
+  GOLD_MINI: 10      # 100 g, quoted per 10 g. same sources
+  SILVER: 30         # 30 kg, quoted per kg. algotest.in/blog/mcx-lot-size
+  SILVER_MINI: 5     # 5 kg, quoted per kg. icicidirect iLearn (table less clearly labelled)
+
+charges:
+  # Exchange transaction charge, fraction of traded value (options: of premium).
+  # zerodha.com/marketintel/bulletin/391488 and upstox.com news: 0.0026% -> 0.0021% futures,
+  # 0.05% -> 0.0418% options, from 1 Oct 2024. Nothing later was found.
+  exchange_txn:
+    FUT:
+      - [2018-01-01, 0.000026]
+      - [2024-10-01, 0.000021]
+    OPT:
+      - [2018-01-01, 0.0005]
+      - [2024-10-01, 0.000418]
+  # Commodities transaction tax, sell side.
+  ctt:
+    FUT_sell: 0.0001   # 0.01% of traded value. ies.gov.in Arthapedia, icicidirect
+    OPT_sell: 0.0005   # UNVERIFIED: 0.05% of premium, from memory; the search did not confirm it
+  # Tax when a long option is exercised (devolves into a future).
+  ctt_exercise: 0.0    # UNVERIFIED: a small rate applies; modelled as zero
+  # Stamp duty, buy side.
+  stamp_duty:
+    FUT: 0.00002       # UNVERIFIED: assumed the same as exchange futures elsewhere
+    OPT: 0.00003       # UNVERIFIED: assumed the same as exchange options elsewhere
+
+# Options are on futures. In-the-money options devolve into the underlying future at the
+# settlement price, which is the same cash result as intrinsic value (support.zerodha.com,
+# "What is devolvement for commodity option"). The backtester therefore settles at intrinsic
+# value off the reference future's last print on expiry day. Tick sizes were not verified;
+# fills are rounded to 0.05 as for index options.

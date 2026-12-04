@@ -1,0 +1,13 @@
+name: Short straddle 09:20
+underlying: NIFTY
+start: 2024-01-01
+end: 2026-10-21
+capital: 250000
+slippage_pct: 0.5
+costs: true
+entry: {time: "09:20", weekdays: [Mon, Tue, Wed, Thu, Fri], dte: null}
+exit: {hold: intraday, time: "15:15", dte: 0}
+legs:
+  - {side: SELL, type: CE, expiry: weekly, strike: {by: atm, value: 0}, lots: 1, sl_pct: 25, target_pct: null, reentries: 0}
+  - {side: SELL, type: PE, expiry: weekly, strike: {by: atm, value: 0}, lots: 1, sl_pct: 25, target_pct: null, reentries: 0}
+overall: {sl_rupees: null, target_rupees: null, move_sl_to_cost: false}

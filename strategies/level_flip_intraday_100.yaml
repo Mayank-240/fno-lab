@@ -1,0 +1,9 @@
+name: Level flip intraday 100 points
+underlying: NIFTY
+start: 2022-01-01
+end: 2026-10-21
+capital: 250000
+slippage_pct: 0.5
+costs: true
+python: strategies/level_flip.py
+params: {step: 100, start_time: "09:16", exit_time: "15:00", intraday: true, strike_by: atm_forward, strike_value: 0, lots: 1}
