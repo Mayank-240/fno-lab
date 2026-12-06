@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { ThemeContext } from "./components/Chart";
+import { useFetch } from "./lib";
 import Backtest from "./pages/Backtest";
 import Forward from "./pages/Forward";
 import Journal from "./pages/Journal";
@@ -53,6 +54,7 @@ export default function App() {
   const link = (to: string, icon: string, label: string) => (
     <NavLink to={to} className={({ isActive }) => (isActive ? "active" : "")} end={to === "/"}><I d={icon} />{label}</NavLink>
   );
+  const session = useFetch<{ login_required: boolean }>("/session");
   return (
     <ThemeContext.Provider value={theme}>
       <div className="app">
@@ -80,7 +82,8 @@ export default function App() {
           </nav>
           <div className="side-foot">
             <button className="btn" onClick={toggle}>{theme === "dark" ? "Light theme" : "Dark theme"}</button>
-            <span className="muted small">Local only. Places no orders.</span>
+            {session.data?.login_required && <a className="btn" href="/logout">Sign out</a>}
+            <span className="muted small">{session.data?.login_required ? "Runs on your Mac. Places no orders." : "Local only. Places no orders."}</span>
           </div>
         </aside>
         <main className="main">

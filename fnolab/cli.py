@@ -25,6 +25,10 @@ def main() -> None:
     w = sub.add_parser("app", help="start the web app on http://127.0.0.1:8610")
     w.add_argument("--port", type=int, default=8610)
     w.add_argument("--rebuild", action="store_true", help="rebuild the front end first")
+    sub.add_parser("set-password", help="set (or change) the password the web app asks for; needed before sharing")
+    sub.add_parser("remove-password", help="remove the web app password (local use only afterwards)")
+    sh = sub.add_parser("share", help="open a public https link to the running app through a Cloudflare tunnel")
+    sh.add_argument("--port", type=int, default=8610)
     a = p.parse_args()
     if a.cmd == "cache":
         from fnolab.data.minute import build_cache
@@ -67,6 +71,45 @@ def main() -> None:
             print({"install": schedule.install, "uninstall": schedule.uninstall, "status": schedule.status}[a.action]())
         except RuntimeError as e:
             sys.exit(str(e))
+    elif a.cmd == "set-password":
+        import getpass
+
+        from fnolab.api import auth
+
+        if not sys.stdin.isatty():
+            sys.exit("Run this in a Terminal window so the password can be typed without being shown.")
+        first = getpass.getpass(f"New password (at least {auth.MIN_LENGTH} characters): ")
+        if first != getpass.getpass("Type it again: "):
+            sys.exit("The two entries did not match. Nothing was changed.")
+        try:
+            auth.set_password(first)
+        except ValueError as e:
+            sys.exit(str(e))
+        print("Password set. Every browser must now sign in, including on this Mac.")
+    elif a.cmd == "remove-password":
+        from fnolab.api import auth
+
+        auth.remove_password()
+        print("Password removed. Do not share the app until a new one is set.")
+    elif a.cmd == "share":
+        import os
+        import shutil
+        import socket
+
+        from fnolab.api import auth
+
+        if not auth.enabled():
+            sys.exit("No password is set, so the app will not be shared. Run: uv run fnolab set-password")
+        exe = shutil.which("cloudflared")
+        if not exe:
+            sys.exit("cloudflared is not installed. Install it with: brew install cloudflared")
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", a.port)) != 0:
+                sys.exit(f"The app is not running on port {a.port}. Start it first: uv run fnolab app")
+        print("Opening a public link. Look for the https://....trycloudflare.com address below.")
+        print("The link works until you press Ctrl+C here, and changes each time you run this.")
+        os.execv(exe, [exe, "tunnel", "--url", f"http://127.0.0.1:{a.port}"])
     elif a.cmd == "status":
         from fnolab.data.status import status_text
 

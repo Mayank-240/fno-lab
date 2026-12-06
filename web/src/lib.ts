@@ -5,6 +5,7 @@ export type Any = any; // eslint-disable-line
 
 async function handle(r: Response) {
   if (r.ok) return r.json();
+  if (r.status === 401) window.location.assign("/login");
   let msg = `${r.status} ${r.statusText}`;
   try {
     const j = await r.json();

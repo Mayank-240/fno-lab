@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from fnolab import config
 from fnolab.analysis import prices, stock
-from fnolab.api import jobs
+from fnolab.api import auth, jobs
 from fnolab.api.serial import clean, findings, records
 from fnolab import journal
 from fnolab.backtest import checks, metrics, research, robust, runner
@@ -27,6 +27,12 @@ from fnolab.portfolio import review
 from fnolab.reference import rules
 
 app = FastAPI(title="FnO Lab", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.middleware("http")(auth.middleware)
+
+
+@app.get("/api/session")
+def session():
+    return {"login_required": auth.enabled()}
 WEB_DIST = config.ROOT / "web" / "dist"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\- .]{0,80}\.yaml$")
 

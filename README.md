@@ -162,3 +162,13 @@ http://127.0.0.1:8610/api/docs while the app runs.
 
 Related: `~/projects/trading-platform` holds the design for a live-trading system. This project
 is the Python research side that design assumes (Parquet + DuckDB); nothing is shared in code.
+
+## Opening the app from another location
+
+The app listens only on this Mac. To reach it from elsewhere it goes through a Cloudflare tunnel, behind a password.
+
+1. `uv run fnolab set-password` (in a Terminal window; at least 12 characters). From then on every browser must sign in, including on this Mac. Only a salted hash is stored, in `data/auth.json`.
+2. `brew install cloudflared` (once).
+3. `uv run fnolab app` in one window, `uv run fnolab share` in another. The second prints an `https://….trycloudflare.com` address. It works until you press Ctrl+C and is different on every run. The Mac must stay awake.
+
+`fnolab share` refuses to start without a password. After five wrong passwords the login page makes everyone wait (30 seconds, doubling up to 15 minutes). Traffic is decrypted at Cloudflare on its way to this Mac. `uv run fnolab remove-password` turns the login off again; do not share without one, because the app can run strategy code and shows your portfolio.
