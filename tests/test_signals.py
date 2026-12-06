@@ -23,6 +23,26 @@ def make_frame(n=1500, seed=0, drift=0.0003, vol=0.015, bump=None):
                       "bench_o": bench, "bench_c": bench}, index=idx)
     for col in ("fut_oi", "fut_px", "pcr", "put_oi", "call_oi", "atm_iv", "deliv_qty", "deliv_pct"):
         f[col] = np.nan
+    # synthetic global/macro columns (fnolab/data/macro.py), from their own generator so the draws above are unchanged
+    mr = np.random.default_rng(seed + 7919)
+    walk = lambda start, vol: start * np.cumprod(1 + mr.normal(0, vol, n))  # noqa: E731
+    for key, start, vol in (("usdinr", 75, 0.004), ("dollar", 110, 0.003), ("sp500", 4000, 0.012), ("nasdaq", 12000, 0.015),
+                            ("us_vix", 18, 0.08), ("brent", 80, 0.02), ("wti", 75, 0.02), ("nikkei", 30000, 0.012),
+                            ("gold", 50, 0.009), ("india_vix", 15, 0.06)):
+        f[f"m_{key}"] = walk(start, vol)
+    for key, start, vol in (("us10y", 3.0, 0.05), ("us2y", 3.0, 0.06), ("hy_spread", 4.0, 0.04)):
+        f[f"m_{key}"] = start + np.cumsum(mr.normal(0, vol, n))
+    for key, src in (("sp500_chg", "sp500"), ("nasdaq_chg", "nasdaq"), ("us_vix_chg", "us_vix"), ("nikkei_chg", "nikkei"),
+                     ("india_vix_chg", "india_vix")):
+        f[f"m_{key}"] = f[f"m_{src}"].pct_change() * 100
+    f["m_fed_target"] = 2.0 + 0.25 * np.cumsum(mr.random(n) < 0.01) - 0.25 * np.cumsum(mr.random(n) < 0.01)
+    month = idx.to_period("M")
+    monthly = pd.Series(4 + np.cumsum(mr.normal(0, 0.2, month.nunique())), index=month.unique())
+    f["m_in_callrate"] = monthly.reindex(month).to_numpy()
+    f["m_in_callrate_chg"] = monthly.diff().reindex(month).to_numpy()
+    f["m_in_10y"] = f["m_in_callrate"] + 2
+    f["m_in_gdp"] = 6.5
+    f.iloc[300:320, [f.columns.get_loc(c) for c in f.columns if c.startswith("m_")]] = np.nan  # a gap, as after a stale series
     return f
 
 
@@ -111,8 +131,10 @@ def test_average_path_matches_the_table(fake):
     pos = list(range(100, 1400, 70))
     fake(make_frame(), pos)
     out = st.run("X", "_t")
-    h60 = out["horizons"][2]
-    assert out["path"]["after_signal"].iloc[59] == pytest.approx(h60["mean"], abs=1e-9)
+    h5, h60 = out["horizons"][0], out["horizons"][2]
+    assert out["path_events"] == h5["events"]
+    assert out["path"]["after_signal"].iloc[4] == pytest.approx(h5["mean"], abs=1e-9)
+    assert out["path"]["after_signal"].iloc[59] == pytest.approx(h60["mean"], abs=1e-9)  # events here are 70 apart
     assert out["path"]["any_day"].iloc[59] == pytest.approx(h60["any_day_mean"], abs=1e-9)
 
 

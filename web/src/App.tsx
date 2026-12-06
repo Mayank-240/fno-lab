@@ -11,6 +11,7 @@ import Portfolio from "./pages/Portfolio";
 import Reference from "./pages/Reference";
 import Runs from "./pages/Runs";
 import Screener from "./pages/Screener";
+import Signals from "./pages/Signals";
 import Volatility from "./pages/Volatility";
 import Stock from "./pages/Stock";
 import Sweep from "./pages/Sweep";
@@ -31,6 +32,7 @@ const ICON = {
   filter: "M4 5h16l-6 8v6l-4-2v-4L4 5z",
   wave: "M3 12c3-8 5-8 8 0s5 8 8 0M3 19h18",
   book: "M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3V4zM5 17a3 3 0 013-3h11",
+  signal: "M12 12h.01M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9 9 0 010-12.8M18.4 5.6a9 9 0 010 12.8",
 };
 
 function systemTheme() {
@@ -75,6 +77,7 @@ export default function App() {
             {link("/screener", ICON.filter, "Screener")}
             {link("/stocks", ICON.chart, "Stock analysis")}
             {link("/volatility", ICON.wave, "Volatility")}
+            {link("/signals", ICON.signal, "Signals")}
             {link("/participants", ICON.people, "Participant positions")}
             {link("/portfolio", ICON.brief, "Portfolio review")}
             <div className="nav-group">Reference</div>
@@ -98,6 +101,7 @@ export default function App() {
             <Route path="/journal" element={<Journal />} />
             <Route path="/screener" element={<Screener />} />
             <Route path="/volatility" element={<Volatility />} />
+            <Route path="/signals" element={<Signals />} />
             <Route path="/participants" element={<Participants />} />
             <Route path="/stocks" element={<Stock />} />
             <Route path="/stocks/:symbol" element={<Stock />} />

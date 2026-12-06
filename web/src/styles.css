@@ -168,3 +168,28 @@ tr.clickable { cursor: pointer; }
   body { background: #fff; } .card, .metrics { box-shadow: none; break-inside: avoid; }
   .print-all > * { display: block !important; }
 }
+
+/* signals */
+.badge.none { color: var(--ink-3); } .badge.none i { background: none; border: 1.5px dashed var(--ink-3); }
+.sig-controls { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.sig-controls .combo { max-width: 100%; }
+.sig-select { width: 340px; max-width: 100%; }
+.sig-num { width: 130px; }
+.sig-num[aria-invalid="true"] { border-color: var(--critical); }
+.sig-describe { margin: 10px 0 0; color: var(--ink-2); }
+.linkbtn { font: inherit; font-size: 12.5px; background: none; border: 0; padding: 6px 2px; color: var(--accent-ink); cursor: pointer; }
+.linkbtn:hover:not(:disabled) { text-decoration: underline; }
+.linkbtn:disabled { color: var(--ink-3); cursor: default; }
+.sig-table td.sig-verdict { white-space: normal; min-width: 260px; max-width: 420px; }
+.sig-table td.sig-verdict .small { color: var(--ink-2); margin-top: 2px; }
+.sig-caveats { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13px; }
+.sig-caveats li { margin-bottom: 4px; }
+.sig-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.sig-facts b { font-weight: 600; font-variant-numeric: tabular-nums; }
+details.sig-details > summary { cursor: pointer; padding: 2px 0; }
+details.sig-details[open] > summary { margin-bottom: 10px; }
+.sig-list { display: flex; flex-direction: column; }
+.sig-item { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sig-item:last-child { border-bottom: 0; }
+.sig-list.compact .sig-item { padding: 5px 0; }
+.sig-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); min-width: 0; max-width: 100%; }

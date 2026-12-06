@@ -21,7 +21,7 @@ import pandas as pd
 
 from fnolab.analysis import prices, stock
 
-GROUPS = ("Trend and momentum", "Volume and delivery", "Futures and options")
+GROUPS = ("Trend and momentum", "Volume and delivery", "Futures and options", "Global and macro")
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ class Signal:
     group: str            # one of GROUPS
     describe: str         # one plain sentence: exactly when it is true
     fn: Callable[..., pd.Series]
-    needs: str = "price"  # "price" | "fo" | "delivery": which data must exist for the stock
+    needs: str = "price"  # "price" | "fo" | "delivery" | "macro": which data must exist for the stock
     expect: str | None = None   # "up" / "down": the direction the signal is conventionally read as; None = no claim
     params: tuple[Param, ...] = field(default_factory=tuple)
 
@@ -53,7 +53,7 @@ REGISTRY: dict[str, Signal] = {}
 def register(sig: Signal) -> Signal:
     if sig.key in REGISTRY:
         raise ValueError(f"signal {sig.key!r} is registered twice")
-    if sig.group not in GROUPS or sig.needs not in ("price", "fo", "delivery") or sig.expect not in ("up", "down", None):
+    if sig.group not in GROUPS or sig.needs not in ("price", "fo", "delivery", "macro") or sig.expect not in ("up", "down", None):
         raise ValueError(f"signal {sig.key!r} has a bad group, needs or expect")
     REGISTRY[sig.key] = sig
     return sig
@@ -85,6 +85,9 @@ def frame(symbol: str) -> pd.DataFrame:
                                                        the F&O history starts or when the stock is not in F&O
     deliv_qty, deliv_pct                               delivered shares and their share of traded shares, NaN where
                                                        the exchange file is missing
+    m_*                                                global and macro series from fnolab/data/macro.py (the same for
+                                                       every stock), each already shifted to what was KNOWN at that
+                                                       session's close in India; see macro.COLUMNS for the list
     Treat the returned frame as read-only: it is cached.
     """
     h = prices.history(symbol)
@@ -116,6 +119,15 @@ def frame(symbol: str) -> pd.DataFrame:
             dv = dv.set_index("d")
             f["deliv_qty"] = dv["deliv_qty"].reindex(f.index).astype(float) / h["factor"].to_numpy()
             f["deliv_pct"] = dv["deliv_pct"].reindex(f.index).astype(float)
+    try:
+        macro = importlib.import_module("fnolab.data.macro")
+    except ModuleNotFoundError as e:
+        if e.name != "fnolab.data.macro":
+            raise
+    else:
+        m = macro.aligned(f.index)  # DataFrame on the same index, columns named m_<key>
+        for col in m.columns:
+            f[col] = m[col].to_numpy()
     return f
 
 
@@ -123,6 +135,9 @@ def available(sig: Signal, f: pd.DataFrame) -> bool:
     """Whether the stock has the data this signal needs at all."""
     if f.empty:
         return False
+    if sig.needs == "macro":
+        cols = [c for c in f.columns if c.startswith("m_")]
+        return bool(cols) and bool(f[cols].notna().any().any())
     col = {"price": "c", "fo": "fut_oi", "delivery": "deliv_pct"}[sig.needs]
     return bool(f[col].notna().any())
 
@@ -158,7 +173,7 @@ register(Signal(
     describe="The close is above the simple average of the last N closes (200 by default).",
     fn=_above_average, params=(Param("days", "Average length (sessions)", 200, 5, 400),)))
 
-for _name in ("signals_price", "signals_fo", "signals_delivery"):
+for _name in ("signals_price", "signals_fo", "signals_delivery", "signals_macro"):
     try:
         __import__(f"fnolab.analysis.{_name}")
     except ModuleNotFoundError as _e:

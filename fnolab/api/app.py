@@ -649,7 +649,7 @@ def analyse_portfolio(body: PortfolioBody):
 
 # ---------------------------------------------------------------- feature routers
 # Each module exposes `router` (an APIRouter with full /api/... paths). Missing modules are skipped.
-for _name in ("routes_data", "routes_research", "routes_portfolio", "routes_stats", "routes_market"):
+for _name in ("routes_data", "routes_research", "routes_portfolio", "routes_stats", "routes_market", "routes_signals"):
     try:
         _mod = __import__(f"fnolab.api.{_name}", fromlist=["router"])
     except ModuleNotFoundError as _e:

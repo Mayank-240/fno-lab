@@ -204,3 +204,17 @@ def ingest(since: str | None = None, fo_since: str | None = None, log=print) -> 
             step(log)
         except Exception as e:  # a side download must never sink the main ingest
             log(f"{step.__module__}: skipped ({type(e).__name__}: {e})")
+    # per-stock delivery quantities: the whole-market "full bhavcopy", one file per cash-market session
+    try:
+        from fnolab.data import delivery
+
+        delivery.ingest(start=since_d, log=log)
+    except Exception as e:  # a side download must never sink the main ingest
+        log(f"fnolab.data.delivery: skipped ({type(e).__name__}: {e})")
+    # global and macro series (FRED's public CSVs; market-wide, nothing about holdings is sent)
+    try:
+        from fnolab.data import macro
+
+        macro.ingest(log=log)
+    except Exception as e:  # a side download must never sink the main ingest
+        log(f"fnolab.data.macro: skipped ({type(e).__name__}: {e})")

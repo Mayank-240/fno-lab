@@ -51,6 +51,21 @@ def clear_data_caches() -> None:
             fn.cache_clear()
     if hasattr(rules, "_index_closes"):
         rules._index_closes.cache_clear()
+    # signals: the per-stock frame and the delivery and macro tables behind it
+    import importlib
+
+    import fnolab.analysis.signals as signals
+
+    signals.frame.cache_clear()
+    for name, fns in (("fnolab.data.delivery", ("history",)), ("fnolab.data.macro", ("_table", "raw"))):
+        try:
+            mod = importlib.import_module(name)
+        except ModuleNotFoundError:
+            continue
+        for n in fns:
+            fn = getattr(mod, n, None)
+            if hasattr(fn, "cache_clear"):
+                fn.cache_clear()
 
 
 def _payload() -> dict:

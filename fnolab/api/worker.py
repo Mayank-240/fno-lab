@@ -43,6 +43,14 @@ def main(job_dir: str) -> None:
             from fnolab.data import refresh
 
             refresh.run(lambda msg: (d / "log.txt").open("a").write(msg + "\n"), progress)
+        elif job["kind"] == "signal_pooled":
+            from fnolab.analysis import signal_test
+            from fnolab.api import routes_signals
+            from fnolab.api.serial import clean
+
+            out = signal_test.pooled(routes_signals.universe(job["universe"]), job["signal"], job["params"], progress=progress)
+            out["universe"] = {"key": job["universe"], "label": routes_signals.UNIVERSES[job["universe"]]}
+            _write(d / "pooled.json", clean(out))
         else:
             raise ValueError(f"unknown job kind {job['kind']!r}")
         _write(d / "status.json", {"status": "done"})

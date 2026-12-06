@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { areaOption, Chart, groupedBarOption, Legend, lineOption } from "../components/Chart";
 import { DataTable, ErrorBox, Findings, Loading, Metric, Tabs } from "../components/ui";
 import { compact, fdate, inr, num, pct, signClass, signed, useFetch, useLocal } from "../lib";
 
-function SymbolPicker({ list, value, onPick }: { list: any[]; value: string; onPick: (s: string) => void }) {
+export function SymbolPicker({ list, value, onPick }: { list: any[]; value: string; onPick: (s: string) => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -182,8 +182,145 @@ export default function Stock() {
               </div>
             )}
           </div>
+          <SignalsToday symbol={symbol} />
+          <Sensitivity symbol={symbol} />
         </div>
       )}
     </>
+  );
+}
+
+// ------------------------------------------------------------------ signals today and option levels
+
+function SignalsToday({ symbol }: { symbol: string }) {
+  const q = useFetch(`/signals/stock/${encodeURIComponent(symbol)}`);
+  const d = q.data;
+  const on: any[] = d ? d.signals.filter((x: any) => x.on_now === true) : [];
+  const rest: any[] = d ? d.signals.filter((x: any) => x.on_now !== true) : [];
+  const see = (x: any) => <Link to={`/signals?symbol=${encodeURIComponent(symbol)}&signal=${encodeURIComponent(x.key)}`}>see how it has done</Link>;
+  const state = (x: any) => !x.available ? "no data for this stock" : x.on_now == null ? "not known today"
+    : `not true today${x.last_fired ? ` · last turned true on ${fdate(x.last_fired)}` : " · never true in this history"}`;
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Signals today</h2>{d && <span className="hint">as of {fdate(d.as_of)} · default settings</span>}</div>
+      {q.error && <ErrorBox error={q.error} />}
+      {q.loading && !d && <Loading what="Checking signals" />}
+      {d && (
+        <div className="stack">
+          {on.length ? (
+            <div className="sig-list">
+              {on.map((x) => (
+                <div key={x.key} className="sig-item">
+                  <div><b>{x.label}</b> <span className="muted">· true since {fdate(x.since)}</span></div>
+                  <div className="muted small">{x.describe}</div>
+                  <div className="small">{see(x)}</div>
+                </div>
+              ))}
+            </div>
+          ) : <div className="muted">None of the {d.signals.length} signals is true on {fdate(d.as_of)}.</div>}
+          {rest.length > 0 && (
+            <details className="sig-details">
+              <summary>Other signals ({rest.length}): not true today or no data</summary>
+              <div className="sig-list compact">
+                {rest.map((x) => (
+                  <div key={x.key} className="sig-item">
+                    <span>{x.label}</span> <span className="muted small">· {state(x)}</span>
+                    {x.available && <> <span className="small">· {see(x)}</span></>}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          <p className="muted small">"True since" is the session the condition last turned true. A signal being true says nothing by itself about what comes next; the link shows what followed in the past.</p>
+          {d.late_series?.length > 0 && (
+            <p className="muted small">
+              Published late, so signals built on them use an older value and may change at the next refresh:{" "}
+              {d.late_series.map((x: any) => `${x.label} (${fdate(x.last)})`).join(", ")}.
+            </p>
+          )}
+          {d.levels && <OptionLevels lv={d.levels} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OptionLevels({ lv }: { lv: any }) {
+  const rows: any[] = lv.by_strike ?? [];
+  const chart = useMemo(() => {
+    if (!rows.length) return null;
+    const ks = rows.map((r) => r.strike);
+    const nearest = lv.spot != null ? ks.reduce((a: number, b: number) => (Math.abs(b - lv.spot) < Math.abs(a - lv.spot) ? b : a), ks[0]) : null;
+    return groupedBarOption(ks, { name: "Call OI", data: rows.map((r) => r.call_oi) }, { name: "Put OI", data: rows.map((r) => r.put_oi) }, (v) => num(v, 0),
+      nearest != null ? { x: nearest, label: "spot" } : undefined);
+  }, [lv]); // eslint-disable-line
+  const wallCols = [
+    { key: "strike", label: "Strike", align: "r" as const, render: (r: any) => <b>{num(r.strike, r.strike % 1 ? 1 : 0)}</b> },
+    { key: "oi", label: "Open interest", align: "r" as const, render: (r: any) => num(r.oi, 0) },
+    { key: "oi_change", label: "Change today", align: "r" as const, render: (r: any) => <span className={signClass(r.oi_change)}>{signed(r.oi_change, 0)}</span> },
+    { key: "distance_pct", label: "From spot", align: "r" as const, render: (r: any) => signed(r.distance_pct, 2, "%") },
+  ];
+  return (
+    <div className="stack">
+      <h2 style={{ marginTop: 6 }}>Option levels (nearest expiry)</h2>
+      <div className="metrics">
+        <Metric label="Spot" value={num(lv.spot, 2)} sub={lv.date ? `as of ${fdate(lv.date)}` : undefined} />
+        <Metric label="Expiry" value={fdate(lv.expiry)} sub={lv.lot != null ? `lot ${num(lv.lot, 0)}` : undefined} />
+        <Metric label="Max pain" value={num(lv.max_pain, lv.max_pain % 1 ? 1 : 0)}
+                sub={lv.max_pain != null && lv.spot ? `${signed((lv.max_pain / lv.spot - 1) * 100, 2, "%")} from spot` : undefined} />
+        <Metric label="Put/call OI ratio" value={num(lv.pcr_oi, 2)} sub={lv.pcr_volume != null ? `by volume ${num(lv.pcr_volume, 2)}` : undefined} />
+      </div>
+      <div className="grid cols-2">
+        <div><h3>Call walls</h3>{lv.call_walls?.length ? <DataTable rows={lv.call_walls} cols={wallCols} /> : <div className="muted small">None.</div>}</div>
+        <div><h3>Put walls</h3>{lv.put_walls?.length ? <DataTable rows={lv.put_walls} cols={wallCols} /> : <div className="muted small">None.</div>}</div>
+      </div>
+      {chart && (
+        <div>
+          <h3>Open interest by strike</h3>
+          <Legend items={[{ name: "Call OI", slot: 1 }, { name: "Put OI", slot: 2 }]} />
+          <Chart option={chart} height={260} label="Call and put open interest by strike, nearest expiry" />
+        </div>
+      )}
+      {lv.notes?.length > 0 && <div>{lv.notes.map((n: string, i: number) => <p key={i} className="muted small">{n}</p>)}</div>}
+    </div>
+  );
+}
+
+
+function Sensitivity({ symbol }: { symbol: string }) {
+  const { data: d, error, loading } = useFetch<any>(`/signals/sensitivity/${encodeURIComponent(symbol)}`, [symbol]);
+  if (error) return null; // macro data not set up: say nothing rather than show an error on every stock
+  const clear = (t: unknown) => typeof t === "number" && Math.abs(t) >= 2;
+  const cell = (beta: unknown, t: unknown) =>
+    typeof beta !== "number" ? <span className="muted">–</span>
+      : <span className={clear(t) ? signClass(beta) : "muted"}>{signed(beta, 2, "%")}</span>;
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2>Outside forces</h2>
+        {d && <span className="muted small">last {num(d.days, 0)} sessions</span>}
+      </div>
+      <p className="muted">How this stock's daily move has lined up with the rupee, US markets and rates, crude, gold and volatility.</p>
+      {loading && <Loading what="Measuring" />}
+      {d && (
+        <>
+          <DataTable rows={d.factors} cols={[
+            { key: "label", label: "Factor", render: (x: any) => (
+              <div style={{ whiteSpace: "normal", minWidth: 260 }}>
+                <b>{x.label}</b>
+                <div className={clear(x.t) || clear(x.t_ex_market) ? "small" : "muted small"}>{x.reading}</div>
+              </div>) },
+            { key: "beta_per", label: "Stock's move for each", render: (x: any) => <div className="muted small" style={{ whiteSpace: "normal", minWidth: 180 }}>{x.beta_per}</div> },
+            { key: "beta", label: "Overall", align: "r", render: (x: any) => cell(x.beta, x.t) },
+            { key: "beta_ex_market", label: "Beyond the Nifty", align: "r", render: (x: any) => cell(x.beta_ex_market, x.t_ex_market) },
+            { key: "n", label: "Sessions", align: "r", render: (x: any) => num(x.n, 0) },
+          ]} />
+          <p className="muted small" style={{ marginTop: 10 }}>Figures in grey are too weak to tell apart from chance.</p>
+          <ul className="muted small" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+            {d.notes.map((n: string) => <li key={n}>{n}</li>)}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }

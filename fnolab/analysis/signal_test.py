@@ -144,7 +144,9 @@ def run(symbol: str, key: str, params: dict | None = None, horizons=HORIZONS, se
         ev = spaced(pos, h)
         rows.append(_horizon_stats(fwd[f"r{h}"].to_numpy()[ev], fwd[f"b{h}"].to_numpy()[ev],
                                    fwd[f"r{h}"].to_numpy()[span], h, sig.expect, rng))
-    ev = spaced(pos, max(horizons))
+    # the path uses events spaced by the shortest horizon: more of them, so a steadier average. Later points
+    # therefore rest on overlapping windows and need not equal the longer-horizon rows of the table.
+    ev = spaced(pos, min(horizons))
     paths = _paths(f, ev)
     every = _paths(f, np.flatnonzero(span))
     with np.errstate(invalid="ignore"), warnings.catch_warnings():
@@ -161,7 +163,7 @@ def run(symbol: str, key: str, params: dict | None = None, horizons=HORIZONS, se
         "sessions": int(len(known)), "true_sessions": int((known > 0.5).sum()), "fires": int(len(pos)),
         "on_now": bool(len(known) and known.index[-1] == f.index[-1] and known.iloc[-1] > 0.5),
         "last_fired": f.index[pos[-1]] if len(pos) else None,
-        "horizons": rows, "path": path, "events": events.iloc[::-1].head(200), "min_events": MIN_EVENTS,
+        "horizons": rows, "path": path, "path_events": int(len(ev)), "events": events.iloc[::-1].head(200), "min_events": MIN_EVENTS,
     }
 
 
