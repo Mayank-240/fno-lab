@@ -11,6 +11,7 @@ nothing from a request is ever evaluated as code.
 """
 from __future__ import annotations
 
+import importlib
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable
@@ -105,7 +106,7 @@ def frame(symbol: str) -> pd.DataFrame:
                 f[col] = fo[col].reindex(f.index).astype(float)
     f["deliv_qty"], f["deliv_pct"] = np.nan, np.nan
     try:
-        from fnolab.data import delivery
+        delivery = importlib.import_module("fnolab.data.delivery")
     except ModuleNotFoundError as e:
         if e.name != "fnolab.data.delivery":
             raise
