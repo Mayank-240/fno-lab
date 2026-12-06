@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import ResultView from "../components/ResultView";
 import { ErrorBox, Field, JobProgress, Loading, Toast } from "../components/ui";
-import { api, fdate, inr, useFetch, useJob } from "../lib";
+import { api, celebrate, fdate, inr, useFetch, useJob } from "../lib";
+import "./backtesting.css";
 
 const HOLDS: Record<string, string> = { intraday: "Same day (intraday)", dte: "Hold until N days to expiry", expiry: "Hold to expiry settlement", roll: "Hold and roll N days before expiry" };
 const SIZING: Record<string, string> = { fixed: "Fixed lots", margin: "Fill a share of capital (by margin estimate)", risk: "Risk a fixed amount per trade" };
@@ -11,6 +12,9 @@ const STRIKE_HELP = "atm: strikes away from ATM off spot, positive = out of the 
 const newLeg = () => ({ side: "SELL", type: "CE", expiry: "weekly", strike: { by: "atm", value: 0 }, lots: 1, sl_pct: null, target_pct: null, trail_pct: null, reentries: 0 });
 const operand = (v: string) => (v.trim() !== "" && !Number.isNaN(+v) ? +v : v.trim());
 const numOrNull = (v: string) => (v.trim() === "" || Number.isNaN(+v) ? null : +v);
+
+// A run the user started on this page; its result gets one sweep of light when it arrives. Module level so a remount on navigation cannot lose it.
+let justRan: string | null = null;
 
 export default function Backtest() {
   const { id } = useParams();
@@ -55,12 +59,19 @@ export default function Backtest() {
     try { const r = await api.get(`/strategies/${encodeURIComponent(f)}`); load(r.spec, r.doc); } catch (e: any) { setRunError(e.message); }
   }
   const pending = useRef<any>(undefined);
+  const aliasOf = useRef<Record<string, string>>({}); // saved run id -> the result it was saved from, so saving does not count as a new result
+  const canon = (x: string) => aliasOf.current[x] ?? x;
+  const metricsRef = useRef<HTMLDivElement>(null);
   const job = useJob(jobId, (j) => {
     setJobId(null);
-    if (j.status === "done") nav(`/backtest/${j.id}`, { state: pending.current });
+    if (j.status === "done") { justRan = j.id; nav(`/backtest/${j.id}`, { state: pending.current }); }
     else setRunError(j.error ?? "The run failed.");
     pending.current = undefined;
   });
+
+  useEffect(() => {
+    if (result.data && justRan && result.data.id === justRan) { justRan = null; celebrate(metricsRef.current); }
+  }, [result.data]);
 
   const set = (patch: any) => setSpec((s: any) => ({ ...s, ...patch }));
   const setLeg = (i: number, patch: any) => setSpec((s: any) => ({ ...s, legs: s.legs.map((l: any, k: number) => (k === i ? { ...l, ...patch } : l)) }));
@@ -84,7 +95,7 @@ export default function Backtest() {
     try { const r = await api.post("/strategies", { spec: finalSpec() }); setToast(`Saved strategies/${r.file}`); meta.reload(); } catch (e: any) { setRunError(e.message); }
   }
   async function saveRun() {
-    try { const r = await api.post(`/results/${id}/save`); setToast("Run saved"); nav(`/backtest/${r.run_id}`, { replace: true }); } catch (e: any) { setRunError(e.message); }
+    try { const r = await api.post(`/results/${id}/save`); aliasOf.current[r.run_id] = canon(id!); setToast("Run saved"); nav(`/backtest/${r.run_id}`, { replace: true }); } catch (e: any) { setRunError(e.message); }
   }
   async function trackForward() {
     try { await api.post("/forward", { result_id: id }); nav("/forward"); } catch (e: any) { setRunError(e.message); }
@@ -100,7 +111,7 @@ export default function Backtest() {
   }
 
   if (meta.error) return <ErrorBox error={meta.error} />;
-  if (!meta.data || !spec) return <Loading />;
+  if (!meta.data || !spec) return <Loading shape="page" />;
   const isEod = spec.data === "eod";
   const eodU = (eodList.data ?? []).find((x: any) => x.symbol === String(spec.underlying).toUpperCase());
   const u = isEod ? (eodU ?? { first: "2024-01-01", last: "2099-12-31", sessions: 0 }) : (meta.data.underlyings[spec.underlying] ?? Object.values(meta.data.underlyings)[0]);
@@ -121,6 +132,7 @@ export default function Backtest() {
   const setCond = (i: number, patch: any) => set({ entry: { ...spec.entry, conditions: conds.map((c, k) => (k === i ? { ...c, ...patch } : c)) } });
   const noDays = !spec.python && !isEod && (spec.entry.weekdays ?? []).length === 0;
   const r = result.data;
+  const sameRun = !!(id && r && canon(r.id) === canon(id)); // the loaded result is the one in the address (or the run it was just saved as)
 
   return (
     <>
@@ -137,6 +149,9 @@ export default function Backtest() {
 
       <div className="stack">
         <div className="card no-print">
+          <div className="bt-groups">
+          <div className="bt-group">
+          <div className="bt-label">Strategy and data</div>
           <div className="form-grid">
             <div style={{ gridColumn: "span 2" }}><Field label="Name"><input value={spec.name ?? ""} onChange={(e) => set({ name: e.target.value })} /></Field></div>
             <Field label="Data" hint="1-minute bars exist for the indices and MCX commodities. Stock futures and options have daily bars only (from 2024), so they use a simpler positional engine.">
@@ -159,8 +174,18 @@ export default function Backtest() {
               </select>
             </Field>
             )}
+          </div>
+          </div>
+          <div className="bt-group">
+          <div className="bt-label">Period</div>
+          <div className="form-grid">
             <Field label="From"><input type="date" value={spec.start} min={u.first} max={u.last} onChange={(e) => set({ start: e.target.value })} /></Field>
             <Field label="To"><input type="date" value={spec.end} min={u.first} max={u.last} onChange={(e) => set({ end: e.target.value })} /></Field>
+          </div>
+          </div>
+          <div className="bt-group">
+          <div className="bt-label">Money and fills</div>
+          <div className="form-grid">
             <Field label="Capital (₹)" hint="Only scales the percentage figures. Margin is not modelled.">
               <input type="number" min={10000} step={10000} value={spec.capital ?? 250000} onChange={(e) => set({ capital: +e.target.value })} />
             </Field>
@@ -172,6 +197,8 @@ export default function Backtest() {
                 <option value="flat">Flat %</option><option value="liquidity">Liquidity-aware</option>
               </select>
             </Field>}
+          </div>
+          </div>
           </div>
           <div className="muted small" style={{ marginTop: 10 }}>
             {isEod ? (eodU ? `Daily F&O data for ${eodU.symbol}: ${fdate(eodU.first)} to ${fdate(eodU.last)}.` : "Pick a symbol that has futures and options on NSE.")
@@ -287,7 +314,8 @@ export default function Backtest() {
                 </table>
               </div>
               <div className="row" style={{ marginTop: 10 }}><button className="btn" onClick={() => set({ legs: [...spec.legs, newLeg()] })}>Add leg</button></div>
-              <div className="form-grid" style={{ marginTop: 16 }}>
+              <div className="bt-label bt-sub">Whole position</div>
+              <div className="form-grid">
                 <Field label="Overall stop-loss (₹)"><input type="number" min={0} step={500} placeholder="none" value={spec.overall?.sl_rupees ?? ""} onChange={(e) => set({ overall: { ...spec.overall, sl_rupees: numOrNull(e.target.value) || null } })} /></Field>
                 <Field label="Overall target (₹)"><input type="number" min={0} step={500} placeholder="none" value={spec.overall?.target_rupees ?? ""} onChange={(e) => set({ overall: { ...spec.overall, target_rupees: numOrNull(e.target.value) || null } })} /></Field>
                 {!isEod && <Field label="Position size">
@@ -315,9 +343,9 @@ export default function Backtest() {
         {runError && <ErrorBox error={runError} />}
         <JobProgress job={job} label="Running backtest" />
 
-        {id && result.loading && <Loading what="Loading result" />}
+        {id && result.loading && !sameRun && !running && <Loading what="Loading result" shape="page" />}
         {id && result.error && <ErrorBox error={result.error} />}
-        {id && r && !running && (
+        {id && r && sameRun && !running && (
           <>
             <div className="page-head" style={{ marginTop: 14, marginBottom: 0 }}>
               <div>
@@ -344,7 +372,7 @@ export default function Backtest() {
                 <textarea rows={3} placeholder="Why you ran this, what you concluded…" value={notes} onChange={(e) => setNotes(e.target.value)} />
               </div>
             )}
-            <ResultView r={r} />
+            <ResultView r={r} metricsRef={metricsRef} animKey={canon(r.id)} />
           </>
         )}
       </div>

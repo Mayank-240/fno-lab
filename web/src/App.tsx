@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeContext } from "./components/Chart";
-import { useFetch } from "./lib";
+import Palette from "./components/Palette";
+import { canAnimate, useFetch } from "./lib";
 import Backtest from "./pages/Backtest";
 import Forward from "./pages/Forward";
 import Journal from "./pages/Journal";
@@ -35,6 +36,14 @@ const ICON = {
   signal: "M12 12h.01M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9 9 0 010-12.8M18.4 5.6a9 9 0 010 12.8",
 };
 
+/** Which coloured area a path belongs to. */
+export function areaOf(path: string): "home" | "backtest" | "research" | "reference" {
+  if (path === "/") return "home";
+  if (/^\/(backtest|sweep|runs|forward|journal)(\/|$)/.test(path)) return "backtest";
+  if (/^\/reference(\/|$)/.test(path)) return "reference";
+  return "research";
+}
+
 function systemTheme() {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
@@ -54,18 +63,49 @@ export default function App() {
     setTheme(next);
   };
   const link = (to: string, icon: string, label: string) => (
-    <NavLink to={to} className={({ isActive }) => (isActive ? "active" : "")} end={to === "/"}><I d={icon} />{label}</NavLink>
+    <NavLink to={to} data-area={areaOf(to)} className={({ isActive }) => (isActive ? "active" : "")} end={to === "/"}><I d={icon} />{label}</NavLink>
   );
+  const { pathname } = useLocation();
+  const area = areaOf(pathname);
+  const section = pathname.split("/")[1] ?? "";
+  const nav = useRef<HTMLElement>(null);
+  const marker = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
+  // the highlight behind the current page slides to it
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = nav.current?.querySelector<HTMLElement>("a.active");
+      const m = marker.current;
+      if (!a || !m || !nav.current) { nav.current?.classList.remove("has-marker"); return; }
+      m.style.transform = `translateY(${a.offsetTop}px)`;
+      m.style.height = `${a.offsetHeight}px`;
+      m.dataset.area = a.dataset.area;
+      nav.current.classList.add("has-marker");
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [section]);
+  // a short rise when moving to another page; not on query changes or sub-routes of the same page
+  const firstPage = useRef(true);
+  useEffect(() => {
+    if (firstPage.current) { firstPage.current = false; return; }
+    if (canAnimate()) main.current?.animate([{ opacity: 0.4, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2,.7,.2,1)" });
+    main.current?.scrollTo?.(0, 0);
+  }, [section]);
   const session = useFetch<{ login_required: boolean }>("/session");
   return (
     <ThemeContext.Provider value={theme}>
-      <div className="app">
+      <div className="app" data-area={area}>
         <aside className="side">
           <div className="brand">
             <span className="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 17l5-6 4 4 7-9" /></svg></span>
             FnO Lab
+            <span className="spacer" />
+            <Palette />
           </div>
-          <nav className="nav">
+          <nav className="nav" ref={nav}>
+            <div className="nav-marker" ref={marker} aria-hidden />
             {link("/", ICON.home, "Overview")}
             <div className="nav-group">Backtesting</div>
             {link("/backtest", ICON.flask, "Backtest")}
@@ -89,7 +129,7 @@ export default function App() {
             <span className="muted small">{session.data?.login_required ? "Runs on your Mac. Places no orders." : "Local only. Places no orders."}</span>
           </div>
         </aside>
-        <main className="main">
+        <main className="main" ref={main}>
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/backtest" element={<Backtest />} />

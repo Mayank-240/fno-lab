@@ -1,0 +1,57 @@
+/* command palette (Cmd+K) */
+.pal-trigger { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-2); cursor: pointer; flex: none; transition: color .15s, border-color .15s, background-color .15s; }
+.pal-trigger:hover { color: var(--area); border-color: var(--line-strong); background: var(--surface-2); }
+.pal-trigger:focus-visible { outline: 2px solid var(--area); outline-offset: 1px; }
+.pal-trigger svg { width: 15px; height: 15px; }
+
+.pal-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .42); display: flex; justify-content: center; align-items: flex-start;
+  padding: min(12vh, 96px) 16px 16px; }
+.pal-panel { width: min(640px, 100%); max-height: calc(100vh - min(12vh, 96px) - 16px); max-height: calc(100dvh - min(12vh, 96px) - 16px);
+  display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .28); overflow: hidden; font-size: calc(14px * var(--k)); }
+.pal-anim { animation: fade .16s both; }
+.pal-anim .pal-panel { animation: rise .2s var(--ease) both; }
+
+.pal-search { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--ink-3); flex: none; }
+.pal-search > svg { width: 18px; height: 18px; flex: none; }
+.pal-input { flex: 1; min-width: 0; border: 0 !important; outline: none; box-shadow: none !important; background: transparent; padding: 2px 0;
+  color: var(--ink); font: inherit; font-size: calc(16px * var(--k)); }
+.pal-input::placeholder { color: var(--ink-3); }
+.pal-esc { flex: none; }
+
+.pal-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px 6px 8px; flex: 1 1 auto; min-height: 0; }
+.pal-group { font-size: calc(11px * var(--k)); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); padding: 10px 8px 4px; }
+.pal-item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-height: 36px; }
+.pal-item.on { background: var(--area-soft); }
+.pal-item.on.primary { box-shadow: inset 3px 0 0 var(--area); }
+.pal-ic { width: 22px; height: 22px; display: grid; place-items: center; flex: none; color: var(--ink-3); }
+.pal-ic svg { width: 16px; height: 16px; }
+.pal-item.on .pal-ic, .pal-item:hover .pal-ic { color: var(--area); }
+.pal-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--area); }
+.pal-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
+.pal-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; }
+.pal-sub { color: var(--ink-2); font-size: calc(12.5px * var(--k)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pal-item.on .pal-label { color: var(--area-ink); }
+.pal-item mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.pal-tag { flex: none; font-size: calc(11px * var(--k)); color: var(--ink-2); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+
+.pal-acts { display: flex; gap: 4px; flex: none; }
+.pal-chip { font: inherit; font-size: calc(12px * var(--k)); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink-2); cursor: pointer; transition: background-color .12s, color .12s, border-color .12s; }
+.pal-chip:hover { color: var(--area-ink); border-color: var(--area); }
+.pal-chip.on { background: var(--area-ink); border-color: var(--area-ink); color: var(--surface); font-weight: 600; }
+.pal-enter { flex: none; font-size: calc(11.5px * var(--k)); color: var(--ink-3); white-space: nowrap; }
+
+.pal-none { padding: 18px 10px; color: var(--ink-2); text-align: center; }
+.pal-none.small { padding: 6px 10px; font-size: calc(12px * var(--k)); }
+
+.pal-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--surface-2);
+  color: var(--ink-2); font-size: calc(12px * var(--k)); flex: none; }
+.pal-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 600px) {
+  .pal-back { padding-top: 12px; }
+  .pal-panel { max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); }
+  .pal-enter, .pal-esc { display: none; }
+}

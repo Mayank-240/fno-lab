@@ -1,0 +1,66 @@
+/* Overview (home) page */
+.ov > section { min-width: 0; }
+.ov-banners .banner:last-child { margin-bottom: 16px; }
+.ov-head { margin-bottom: 8px; flex-wrap: wrap; }
+.ov-head h2 { margin: 0; }
+
+/* market today */
+.tile-group + .tile-group { margin-top: 12px; }
+.tile-group h3 { margin-bottom: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(172px * var(--k)), 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; color: var(--ink); min-width: 0; }
+a.tile:hover { text-decoration: none; }
+.tile-label { color: var(--ink-2); font-size: calc(12px * var(--k)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-value { font-size: calc(21px * var(--k)); font-weight: 650; letter-spacing: -.01em; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-value > span { padding: 0 2px; margin: 0 -2px; }
+.tile-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.tile-change { font-size: calc(13px * var(--k)); font-weight: 600; white-space: nowrap; }
+/* direction only, in the gain/loss tokens (blue up, red down): a rising VIX or dollar is not called good */
+.tile-change.up { color: var(--gain); } .tile-change.down { color: var(--loss); }
+.tile-row .spark { flex: none; }
+.tile-date { color: var(--ink-3); font-size: calc(11.5px * var(--k)); margin-top: 2px; }
+.tile-date.late { color: var(--ink-2); font-weight: 600; }
+.tile-note { color: var(--ink-2); font-size: calc(11.5px * var(--k)); line-height: 1.35; }
+.tile-note.late { color: var(--warning); }
+
+/* jump back in */
+.area-label { color: var(--area-ink); margin-bottom: 6px; }
+.jump { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(220px * var(--k)), 1fr)); gap: 10px; }
+.jump-card { display: flex; flex-direction: column; gap: 2px; color: var(--ink); padding: 12px 14px; min-width: 0; }
+.jump-card:hover { text-decoration: none; }
+.jump-kind { color: var(--area-ink); font-size: calc(11px * var(--k)); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+.jump-name { font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jump-net { font-weight: 600; margin-top: 2px; }
+
+/* tool cards */
+.tool-group + .tool-group { margin-top: 12px; }
+.linkcard.tool { display: flex; gap: 12px; align-items: flex-start; }
+.linkcard.tool .t, .linkcard.tool .d { display: block; }
+.tool-icon { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--area-soft); color: var(--area); }
+.tool-icon svg { width: 18px; height: 18px; }
+
+/* data status */
+.status-block { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+.status-block + .status-block { border-top: 1px solid var(--line); }
+.status-title { font-weight: 600; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px;
+        background: var(--surface-2); font-size: calc(12px * var(--k)); }
+.pill b { font-weight: 620; }
+.pill i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.pill.fresh i { background: var(--good); }
+.pill.behind i { background: var(--warning); }
+.pill.behind { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.pill.missing i { background: var(--critical); }
+.pill.missing { border-color: color-mix(in srgb, var(--critical) 45%, var(--line)); }
+.status-details { margin-top: 6px; }
+
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile { padding: 10px 12px; }
+  .tile-value { font-size: calc(18px * var(--k)); }
+  .tile-row { flex-wrap: wrap; }
+  .tile-row .spark { max-width: 100%; }
+  .jump { grid-template-columns: 1fr; }
+  .pill { flex-wrap: wrap; }
+}

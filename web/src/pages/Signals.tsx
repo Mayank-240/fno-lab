@@ -1,9 +1,10 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Chart, Legend, lineOption, OptionFn } from "../components/Chart";
-import { DataTable, ErrorBox, Field, JobProgress, Loading } from "../components/ui";
-import { api, fdate, num, pct, signClass, signed, useFetch, useJob, useLocal } from "../lib";
+import { DataTable, Empty, ErrorBox, Field, JobProgress, Loading, Skeleton } from "../components/ui";
+import { api, celebrate, fdate, heat, num, pct, signClass, signed, useFetch, useJob, useLocal } from "../lib";
 import { SymbolPicker } from "./Stock";
+import "./research2.css";
 
 type Param = { key: string; label: string; default: number; lo: number; hi: number; step: number };
 type Sig = { key: string; label: string; group: string; describe: string; needs: "price" | "fo" | "delivery" | "macro"; expect: string | null; params: Param[] };
@@ -15,6 +16,10 @@ type HRow = {
 
 const NEEDS: Record<string, string> = { fo: "futures-and-options", delivery: "delivery" };
 const pc = (x: unknown) => signed(x, 2, "%");
+/** Fixed shading scales (percent) for one event's return after 5, 20 and 60 sessions: this size or more is the strongest tint. */
+const RET_SCALE: Record<number, number> = { 5: 5, 20: 10, 60: 20 };
+/** Fixed shading scales (percent) for one stock's edge in the pooled by-stock table. */
+const STOCK_EDGE_SCALE: Record<number, number> = { 5: 3, 20: 6, 60: 12 };
 
 /** Chip style from the API level; chip words from the range itself (a "good" down-signal means lower returns). */
 export function VerdictChip({ row }: { row: HRow }) {
@@ -30,7 +35,46 @@ function rangeText(lo: number | null, hi: number | null) {
   return lo == null || hi == null ? "–" : `${signed(lo, 2)} to ${signed(hi, 2)}`;
 }
 
+const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** "up" / "down" only when the API gave a verdict (enough events) AND the 90% range sits wholly on one side of zero.
+ *  "No clear difference" and "too few events" get nothing, even when a thin sample's range happens to exclude zero. */
+function direction(r: HRow): "up" | "down" | null {
+  if (r.verdict.level !== "good" && r.verdict.level !== "bad") return null;
+  if (fin(r.edge_lo) && r.edge_lo > 0) return "up";
+  if (fin(r.edge_hi) && r.edge_hi < 0) return "down";
+  return null;
+}
+const tintFor = (r: HRow) => { const d = direction(r); return d ? `tint-${d}` : undefined; };
+/** Fixed shading scale for the Edge cell: an edge of this size (percent) gets the strongest tint. */
+const EDGE_SCALE: Record<number, number> = { 5: 2, 20: 4, 60: 8 };
+
+/** Shared x-scale for the interval bars of one table, so rows can be compared. Always includes zero. */
+function barDomain(rows: HRow[]): number {
+  const v = rows.flatMap((r) => [r.edge_lo, r.edge_hi, r.edge]).filter(fin).map(Math.abs);
+  return Math.max(0.5, ...v);
+}
+
+function IntervalBar({ row, dom }: { row: HRow; dom: number }) {
+  const { edge_lo: lo, edge_hi: hi, edge } = row;
+  if (!fin(lo) || !fin(hi)) return null;
+  const W = 96, H = 14, pad = 4;
+  const x = (v: number) => pad + ((v + dom) / (2 * dom)) * (W - 2 * pad);
+  const d = direction(row);
+  const label = `Edge ${fin(edge) ? signed(edge, 2, "%") : "unknown"}, 90% range ${signed(lo, 2, "%")} to ${signed(hi, 2, "%")}`
+    + (d ? (d === "up" ? ", wholly above zero" : ", wholly below zero") : ", no verdict from this range");
+  return (
+    <svg className={`r2-ibar${d ? ` ${d}` : ""}`} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <line className="axis" x1={pad} x2={W - pad} y1={H / 2} y2={H / 2} />
+      <line className="zero" x1={x(0)} x2={x(0)} y1={1} y2={H - 1} />
+      <line className="span" x1={x(lo)} x2={x(hi)} y1={H / 2} y2={H / 2} />
+      {fin(edge) && <circle className="dot" cx={x(edge)} cy={H / 2} r={3} />}
+    </svg>
+  );
+}
+
 function HorizonTable({ rows, pooled }: { rows: HRow[]; pooled?: boolean }) {
+  const dom = barDomain(rows);
   return (
     <div className="table-wrap">
       <table className="sig-table">
@@ -53,14 +97,14 @@ function HorizonTable({ rows, pooled }: { rows: HRow[]; pooled?: boolean }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.horizon}>
+            <tr key={r.horizon} className={tintFor(r)}>
               <td><b>{r.horizon}</b></td>
               <td className="r">{num(r.events, 0)}</td>
               {pooled && <td className="r">{num(r.months, 0)}</td>}
               <td className={`r ${signClass(r.mean)}`}>{pc(r.mean)}</td>
               <td className={`r ${signClass(r.any_day_mean)}`}>{pc(r.any_day_mean)}</td>
-              <td className={`r ${signClass(r.edge)}`}><b>{pc(r.edge)}</b></td>
-              <td className="r">{rangeText(r.edge_lo, r.edge_hi)}</td>
+              <td className={`r heat ${signClass(r.edge)}`} style={direction(r) ? heat(r.edge, EDGE_SCALE[r.horizon] ?? 4) : undefined}><b>{pc(r.edge)}</b></td>
+              <td className="r"><span className="r2-range">{rangeText(r.edge_lo, r.edge_hi)}<IntervalBar row={r} dom={dom} /></span></td>
               <td className="r">{pct(r.hit, 2)}</td>
               <td className="r">{pct(r.any_day_hit, 2)}</td>
               <td className={`r ${signClass(r.vs_nifty)}`}>{pc(r.vs_nifty)}</td>
@@ -102,6 +146,17 @@ export default function Signals() {
   const sigs: Sig[] = cat.data?.signals ?? [];
   const sig = sigs.find((s) => s.key === sp.get("signal")) ?? sigs[0];
   const groups: string[] = cat.data?.groups ?? [];
+  // the order the select shows them in (grouped), used by the previous / next buttons
+  const ordered = useMemo(() => groups.flatMap((g) => sigs.filter((s) => s.group === g)), [cat.data]); // eslint-disable-line
+  const at = sig ? ordered.findIndex((s) => s.key === sig.key) : -1;
+  const step = (d: -1 | 1) => {
+    const n = at + d;
+    if (at < 0 || n < 0 || n >= ordered.length) return;
+    setQ({ signal: ordered[n].key });
+  };
+  const stepKeys = (e: { key: string; preventDefault: () => void }) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowLeft" ? -1 : 1); }
+  };
 
   // typed parameter text, kept per signal so one signal's settings never leak into another's request
   const [typed, setTyped] = useState<Record<string, Record<string, string>>>({});
@@ -118,18 +173,24 @@ export default function Signals() {
   const debouncedKey = useDebounced(reqKey, 350);
 
   // ---- one-stock test
-  const [res, setRes] = useState<{ data?: any; error?: string; loading: boolean }>({ loading: false });
+  // `key` is the request the shown data (or error) answers, so a stale result can be told from a current one
+  const [res, setRes] = useState<{ data?: any; error?: string; loading: boolean; key?: string }>({ loading: false });
   const seq = useRef(0);
   useEffect(() => {
     if (!debouncedKey) return;
     const me = ++seq.current;
     setRes((s) => ({ ...s, loading: true, error: undefined }));
     api.post("/signals/test", JSON.parse(debouncedKey)).then(
-      (data) => { if (me === seq.current) setRes({ data, loading: false }); },
-      (e) => { if (me === seq.current) setRes({ error: e.message, loading: false }); },
+      (data) => { if (me === seq.current) setRes({ data, loading: false, key: debouncedKey }); },
+      (e) => { if (me === seq.current) setRes({ error: e.message, loading: false, key: debouncedKey }); },
     );
   }, [debouncedKey]);
   const r = res.data;
+  const shownFor: { symbol?: string; signal?: string } = res.key ? JSON.parse(res.key) : {};
+  // same stock and signal as chosen now: keep it on screen (dimmed while a new one is on its way) instead of a skeleton
+  const sameTarget = !!r && shownFor.symbol === symbol && shownFor.signal === sig?.key;
+  const stale = !!r && res.key !== reqKey;
+  const showSkeleton = !res.error && valid && !!sig && !sameTarget;
   useEffect(() => { if (r?.symbol && r.symbol !== lastSym) setLastSym(r.symbol); }, [r?.symbol]); // eslint-disable-line
 
   const pathChart = useMemo<OptionFn | null>(() => {
@@ -172,6 +233,7 @@ export default function Signals() {
     try {
       const out = await api.post("/signals/pooled", { universe: chosenUni.key, signal: sig.key, params });
       setPooled({ loading: false });
+      startedHere.current = out.job_id;
       setQ({ job: out.job_id });
     } catch (e: any) { setStartErr(e.message); }
     setStarting(false);
@@ -179,6 +241,24 @@ export default function Signals() {
   const running = job?.status === "running" || starting;
   const pd = pooled.id === jobId ? pooled.data : undefined;
   const pdSig = sigs.find((s) => s.key === pd?.signal);
+  // one sweep over the pooled header when a run started or watched on this visit finishes (not when a stored ?job= result is reopened)
+  const startedHere = useRef<string | null>(null);
+  const celebrated = useRef<string | null>(null);
+  const pooledHead = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (job?.status === "running") startedHere.current = job.id; }, [job]);
+  useEffect(() => {
+    if (pd && jobId && startedHere.current === jobId && celebrated.current !== jobId) {
+      celebrated.current = jobId;
+      celebrate(pooledHead.current);
+    }
+  }, [pd, jobId]);
+  const minEvents: number = pd?.min_events ?? cat.data?.min_events ?? 20;
+
+  const runButton = (
+    <button className="btn primary" disabled={running || !valid || !chosenUni} onClick={runPooled}>
+      {running ? "Running…" : `Run across ${num(chosenUni?.count ?? 0, 0)} stocks`}
+    </button>
+  );
 
   const factsFor = (x: any): ReactNode => (
     <div className="sig-facts">
@@ -210,18 +290,29 @@ export default function Signals() {
                 <span>Stock</span>
                 {stocks.data ? <SymbolPicker list={stocks.data} value={symbol} onPick={(x) => setQ({ symbol: x })} /> : <input aria-label="Stock" disabled value={symbol} readOnly />}
               </div>
-              <Field label="Signal">
-                <select className="sig-select" value={sig.key} onChange={(e) => setQ({ signal: e.target.value })}>
-                  {groups.map((g) => {
-                    const inGroup = sigs.filter((s) => s.group === g);
-                    return inGroup.length ? (
-                      <optgroup key={g} label={g}>
-                        {inGroup.map((s) => <option key={s.key} value={s.key}>{s.label}{NEEDS[s.needs] ? ` (needs ${NEEDS[s.needs]} data)` : ""}</option>)}
-                      </optgroup>
-                    ) : null;
-                  })}
-                </select>
-              </Field>
+              <div className="r2-sigpick">
+                <div className="r2-sigpick-row">
+                  <Field label="Signal">
+                    <select className="sig-select" value={sig.key} onChange={(e) => setQ({ signal: e.target.value })}>
+                      {groups.map((g) => {
+                        const inGroup = sigs.filter((s) => s.group === g);
+                        return inGroup.length ? (
+                          <optgroup key={g} label={g}>
+                            {inGroup.map((s) => <option key={s.key} value={s.key}>{s.label}{NEEDS[s.needs] ? ` (needs ${NEEDS[s.needs]} data)` : ""}</option>)}
+                          </optgroup>
+                        ) : null;
+                      })}
+                    </select>
+                  </Field>
+                  {/* not disabled at the ends: a focused button that becomes disabled loses focus, and arrow-key stepping with it */}
+                  <span className="r2-step">
+                    <button type="button" className="btn" aria-label="Previous signal" title="Previous signal (left arrow while focused)"
+                      aria-disabled={at <= 0} onClick={() => step(-1)} onKeyDown={stepKeys}>‹</button>
+                    <button type="button" className="btn" aria-label="Next signal" title="Next signal (right arrow while focused)"
+                      aria-disabled={at < 0 || at >= ordered.length - 1} onClick={() => step(1)} onKeyDown={stepKeys}>›</button>
+                  </span>
+                </div>
+              </div>
               {fields.map((f) => (
                 <Field key={f.p.key} label={f.p.label}>
                   <input type="number" className="sig-num" min={f.p.lo} max={f.p.hi} step={f.p.step} value={f.raw} aria-invalid={!f.ok}
@@ -232,7 +323,7 @@ export default function Signals() {
                 <button className="linkbtn" disabled={isDefault} onClick={() => setTyped({ ...typed, [sig.key]: {} })}>Reset to defaults</button>
               )}
             </div>
-            <p className="sig-describe">{sig.describe}</p>
+            <p className="sig-describe"><span className="r2-group">{sig.group}</span>{at >= 0 && <span className="small"> {at + 1} of {ordered.length}</span>} · {sig.describe}</p>
             {fields.filter((f) => !f.ok).map((f) => (
               <div key={f.p.key} className="small down">{f.p.label} must be a number from {num(f.p.lo, f.p.lo % 1 ? 2 : 0)} to {num(f.p.hi, f.p.hi % 1 ? 2 : 0)}.</div>
             ))}
@@ -249,10 +340,18 @@ export default function Signals() {
           </div>
 
           {res.error && <ErrorBox error={res.error} />}
-          {res.loading && !r && <Loading what="Testing the signal" />}
-          {!res.loading && !r && !res.error && !valid && <div className="card empty">Fix the settings above to see a result.</div>}
-          {r && (
-            <div className="stack" style={{ opacity: res.loading ? 0.6 : 1 }}>
+          {showSkeleton && (
+            <div className="stack" role="status" aria-live="polite">
+              <div className="card"><div className="sk-label" style={{ marginBottom: 8 }}>Testing the signal…</div><Skeleton shape="table" rows={3} /></div>
+              <div className="card"><Skeleton shape="chart" /></div>
+            </div>
+          )}
+          {!sameTarget && !res.error && !valid && <div className="card empty">Fix the settings above to see a result.</div>}
+          {r && sameTarget && (
+            // .appear sits on the outer element, keyed by stock and signal, so it plays only when those change;
+            // the dimming sits on the inner one (an animation's fill would otherwise pin its opacity at 1)
+            <div className="appear" key={`${shownFor.symbol}|${shownFor.signal}`}>
+            <div className={`stack r2-result${stale ? " stale" : ""}`} aria-busy={stale}>
               {!r.available ? (
                 <div className="card empty">
                   {r.symbol} has no {NEEDS[sigs.find((s) => s.key === r.signal)?.needs ?? ""] ?? "suitable"} data, which this signal needs.
@@ -286,12 +385,14 @@ export default function Signals() {
                         { key: "d", label: "Date", render: (x: any) => fdate(x.d) },
                         { key: "close", label: "Close", align: "r", render: (x: any) => num(x.close, 2) },
                         ...[5, 20, 60].map((h) => ({ key: `r${h}`, label: `After ${h} sessions`, align: "r" as const,
+                          cellStyle: (x: any) => heat(x[`r${h}`], RET_SCALE[h]),
                           render: (x: any) => x[`r${h}`] == null ? <span className="muted">not yet</span> : <span className={signClass(x[`r${h}`])}>{pc(x[`r${h}`])}</span> })),
                       ]} />
                     ) : <div className="empty">It never fired in this history.</div>}
                   </details>
                 </>
               )}
+            </div>
             </div>
           )}
 
@@ -304,23 +405,26 @@ export default function Signals() {
                   {universes.map((u) => <option key={u.key} value={u.key}>{u.label} ({num(u.count, 0)} stocks)</option>)}
                 </select>
               </Field>
-              <button className="btn primary" style={{ alignSelf: "flex-end" }} disabled={running || !valid || !chosenUni} onClick={runPooled}>
-                {running ? "Running…" : `Run across ${num(chosenUni?.count ?? 0, 0)} stocks`}
-              </button>
+              {jobId && <span style={{ alignSelf: "flex-end" }}>{runButton}</span>}
               <span className="muted small" style={{ alignSelf: "flex-end", paddingBottom: 6 }}>Uses the signal and settings chosen above. The Nifty 500 run can take several minutes.</span>
             </div>
+            {!jobId && (
+              <Empty icon="flask" title="No run across stocks yet" action={runButton}>
+                Pick a stock list and run the signal chosen above on every stock in it. The pooled result and a table by stock appear here.
+              </Empty>
+            )}
           </div>
           {startErr && <ErrorBox error={startErr} />}
           <JobProgress job={job} label="Testing across the stock list" />
           {job?.status === "error" && (
             <ErrorBox error={job.error?.toLowerCase().includes("not found") ? "That result is no longer stored. Run the test again." : (job.error ?? "The run failed.")} />
           )}
-          {jobId && job?.status === "done" && pooled.loading && <Loading what="Loading the pooled result" />}
+          {jobId && job?.status === "done" && pooled.loading && <Loading what="Loading the pooled result" shape="table" />}
           {pooled.id === jobId && pooled.error && <ErrorBox error={pooled.error} />}
           {pd && (
             <>
-              <div className="card">
-                <div className="card-head">
+              <div className="card appear">
+                <div className="card-head" ref={pooledHead}>
                   <h2>{pd.universe?.label ?? "Stock list"} · {pd.label}</h2>
                   <span className="hint">{paramText(pdSig, pd.params)}</span>
                 </div>
@@ -338,16 +442,23 @@ export default function Signals() {
               <div className="card flush">
                 <div className="card-head" style={{ padding: "14px 18px 0" }}><h2>By stock</h2><span className="hint">Click a column to sort; a symbol opens that stock above</span></div>
                 {pd.per_stock?.length ? (
-                  <DataTable rows={pd.per_stock} pageSize={50} initialSort={{ key: "fires", dir: -1 }} cols={[
+                  <DataTable rows={pd.per_stock} pageSize={50} initialSort={{ key: "fires", dir: -1 }}
+                    rowClass={(x: any) => (!((x.n5 ?? 0) >= minEvents) ? "r2-thin" : undefined)} cols={[
                     { key: "symbol", label: "Stock", render: (x: any) => <Link to={`/signals?symbol=${encodeURIComponent(x.symbol)}&signal=${encodeURIComponent(pd.signal)}&job=${jobId}`}>{x.symbol}</Link> },
                     { key: "fires", label: "Times fired", align: "r" },
                     ...[5, 20, 60].flatMap((h) => [
                       { key: `n${h}`, label: `Events, ${h}`, align: "r" as const },
-                      { key: `edge${h}`, label: `Edge, ${h} sessions`, align: "r" as const, render: (x: any) => <span className={signClass(x[`edge${h}`])}>{pc(x[`edge${h}`])}</span> },
+                      { key: `edge${h}`, label: `Edge, ${h} sessions`, align: "r" as const,
+                        // too few events at this horizon: no shading and no sign colour, only the number in grey
+                        cellStyle: (x: any) => ((x[`n${h}`] ?? 0) >= minEvents ? heat(x[`edge${h}`], STOCK_EDGE_SCALE[h]) : undefined),
+                        render: (x: any) => (x[`n${h}`] ?? 0) >= minEvents
+                          ? <span className={signClass(x[`edge${h}`])}>{pc(x[`edge${h}`])}</span>
+                          : <span className="muted" title={`Fewer than ${minEvents} events`}>{pc(x[`edge${h}`])}</span> },
                     ]),
                   ]} />
                 ) : <div className="empty">No stock in this list had the data this signal needs.</div>}
-                <p className="muted small" style={{ padding: "8px 18px 12px", margin: 0 }}>One stock's edge rests on few events and swings widely; read the pooled rows above, not the extremes of this table.</p>
+                <p className="muted small" style={{ padding: "8px 18px 12px", margin: 0 }}>One stock's edge rests on few events and swings widely; read the pooled rows above, not the extremes of this table.
+                  An edge is shaded (strongest at ±{STOCK_EDGE_SCALE[5]}%, ±{STOCK_EDGE_SCALE[20]}% and ±{STOCK_EDGE_SCALE[60]}% for 5, 20 and 60 sessions) only when it rests on at least {minEvents} events; thinner ones are grey.</p>
               </div>
             </>
           )}

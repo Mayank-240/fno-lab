@@ -1,8 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Chart, Legend, lineOption, OptionFn } from "../components/Chart";
-import { DataTable, ErrorBox, Field, Findings, Loading, Metric, Tabs } from "../components/ui";
-import { fdate, num, pct, signClass, signed, useFetch, useLocal } from "../lib";
+import { DataTable, Empty, ErrorBox, Field, Findings, Loading, Metric, Tabs } from "../components/ui";
+import { canAnimate, fdate, heat, num, pct, signClass, signed, useFetch, useLocal } from "../lib";
+import "./research1.css";
+
+/** Plays `.stagger` on the element's children when `key` changes to a new loaded value (not on other re-renders). */
+function useStaggerOn(key: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || key == null) return;
+    el.classList.remove("stagger");
+    if (!canAnimate()) return;
+    void el.offsetWidth; // restart
+    el.classList.add("stagger");
+    const t = window.setTimeout(() => el.classList.remove("stagger"), 800);
+    return () => clearTimeout(t);
+  }, [key]);
+  return ref;
+}
+
+/** Fixed heat scales for each event's price move: a move this size (%) gets the strongest shade. */
+const MOVE_SCALE = 5;
 
 function Picker({ list, value, onPick }: { list: any[]; value: string; onPick: (s: string) => void }) {
   const [q, setQ] = useState("");
@@ -71,6 +91,7 @@ export default function Volatility() {
   useEffect(() => { if (d?.symbol && d.symbol !== last) setLast(d.symbol); }, [d?.symbol]); // eslint-disable-line
   const pick = (s: string) => setSp({ symbol: s });
   const pickExpiry = (e: string) => setSp({ symbol, expiry: e });
+  const reveal = useStaggerOn(d?.symbol);
 
   const hist = useMemo(() => (d ? d.history.slice(-SPANS[span]) : []), [d, span]);
   const ivRv = useMemo<OptionFn | null>(() => {
@@ -122,15 +143,15 @@ export default function Volatility() {
         {list.data && <Picker list={list.data} value={symbol} onPick={pick} />}
       </div>
       {(v.error || list.error) && <ErrorBox error={(v.error || list.error)!} />}
-      {v.loading && !d && <Loading what="Computing implied volatilities" />}
+      {v.loading && !d && <Loading what="Computing implied volatilities" shape="page" />}
       {d && s && (
-        <div className="stack" style={{ opacity: v.loading ? 0.6 : 1 }}>
+        <div className="stack" ref={reveal} style={{ opacity: v.loading ? 0.6 : 1, transition: "opacity .2s" }}>
           <div className="metrics">
-            <Metric label="ATM implied volatility" value={pct(s.atm_iv)} sub="nearest expiry 5+ days out" />
-            <Metric label={`${d.rv_window}-day realised`} value={pct(s.realised_vol)} sub={ratio != null ? `implied is ${num(ratio, 2)}x realised` : undefined} />
-            <Metric label="Implied minus realised" value={signed(s.spread, 1, " pts")} cls={signClass(s.spread)} />
-            <Metric label="IV percentile (1y)" value={pct(s.iv_percentile_1y, 0)} sub="share of days with lower IV" />
-            <Metric label="Skew, 5% put over 5% call" value={signed(s.skew_pts, 1, " pts")} sub={`expiry ${fdate(d.expiry)}`} />
+            <Metric label="ATM implied volatility" n={s.atm_iv} fmt={(x) => pct(x)} sub="nearest expiry 5+ days out" />
+            <Metric label={`${d.rv_window}-day realised`} n={s.realised_vol} fmt={(x) => pct(x)} sub={ratio != null ? `implied is ${num(ratio, 2)}x realised` : undefined} />
+            <Metric label="Implied minus realised" n={s.spread} fmt={(x) => signed(x, 1, " pts")} cls={signClass(s.spread)} />
+            <Metric label="IV percentile (1y)" n={s.iv_percentile_1y} fmt={(x) => pct(x, 0)} sub="share of days with lower IV" />
+            <Metric label="Skew, 5% put over 5% call" n={s.skew_pts} fmt={(x) => signed(x, 1, " pts")} sub={`expiry ${fdate(d.expiry)}`} />
           </div>
           <div className="card"><h2>What stands out</h2><Findings items={d.findings} /></div>
           <div className="card">
@@ -169,15 +190,15 @@ export default function Volatility() {
                     <div><h3>Implied volatility by {xMode === "strike" ? "strike" : "distance from the forward"} · {d.smile.days} days to expiry (%)</h3>
                       <Chart option={smile} height={300} label="Implied volatility across strikes for the chosen expiry" /></div>
                     <div className="metrics">
-                      <Metric label="Forward" value={num(d.smile.forward, 2)} sub={`spot ${num(d.smile.spot, 2)}`} />
-                      <Metric label="At the forward" value={pct(d.smile.atm_iv)} />
-                      <Metric label="5% below (puts)" value={pct(d.smile.put_5pct_iv)} />
-                      <Metric label="5% above (calls)" value={pct(d.smile.call_5pct_iv)} />
-                      <Metric label="Skew" value={signed(d.smile.skew_pts, 1, " pts")} sub="put side minus call side" />
+                      <Metric label="Forward" n={d.smile.forward} fmt={(x) => num(x, 2)} sub={`spot ${num(d.smile.spot, 2)}`} />
+                      <Metric label="At the forward" n={d.smile.atm_iv} fmt={(x) => pct(x)} />
+                      <Metric label="5% below (puts)" n={d.smile.put_5pct_iv} fmt={(x) => pct(x)} />
+                      <Metric label="5% above (calls)" n={d.smile.call_5pct_iv} fmt={(x) => pct(x)} />
+                      <Metric label="Skew" n={d.smile.skew_pts} fmt={(x) => signed(x, 1, " pts")} sub="put side minus call side" />
                     </div>
                     <p className="muted small">Each point is an out-of-the-money option with open interest or volume that day: puts below the forward, calls above, within 20% of it. Far strikes settle at stale prices, so the wings are noisier than the middle.</p>
                   </>
-                ) : <div className="empty">No strike on this expiry is quoted on both sides, so there is no smile to draw.</div>}
+                ) : <Empty icon="chart" title="No smile for this expiry">No strike on this expiry is quoted on both sides, so there is no smile to draw.</Empty>}
               </div>
             )}
             {tab === "Term structure" && (
@@ -193,7 +214,7 @@ export default function Volatility() {
                   ]} />
                   <p className="muted small">Expiries more than 100 days out are shown only if their at-the-money strike traded that day. Thinly traded expiries (low volume in the table) carry settlement prices that may not reflect a real quote.</p>
                 </div>
-              ) : <div className="empty">Fewer than two expiries have a usable at-the-money quote.</div>
+              ) : <Empty icon="chart" title="No term structure">Fewer than two expiries have a usable at-the-money quote.</Empty>
             )}
             {tab === "Events" && (
               <div className="stack">
@@ -213,6 +234,9 @@ export default function Volatility() {
                     ]} />
                   </div>
                 )}
+                {d.events.by_type.length === 0 && d.events.events.length === 0 && (
+                  <Empty icon="search" title="No events in this history">None of the dates in the events file falls inside the F&amp;O history for {d.symbol}.</Empty>
+                )}
                 {d.events.events.length > 0 && (
                   <div>
                     <h3>Each event</h3>
@@ -223,15 +247,15 @@ export default function Volatility() {
                       { key: "iv_after", label: "IV after", align: "r", render: (r: any) => pct(r.iv_after) },
                       { key: "iv_change", label: "Change", align: "r", render: (r: any) => signed(r.iv_change, 1, " pts") },
                       { key: "iv_runup_5d", label: "5 days before", align: "r", render: (r: any) => signed(r.iv_runup_5d, 1, " pts") },
-                      { key: "move_pct", label: "Move on the day", align: "r", render: (r: any) => <span className={signClass(r.move_pct)}>{signed(r.move_pct, 2, "%")}</span> },
-                      { key: "next_day_move_pct", label: "Next day", align: "r", render: (r: any) => <span className={signClass(r.next_day_move_pct)}>{signed(r.next_day_move_pct, 2, "%")}</span> },
+                      { key: "move_pct", label: "Move on the day", align: "r", render: (r: any) => <span className={signClass(r.move_pct)}>{signed(r.move_pct, 2, "%")}</span>, cellStyle: (r: any) => heat(r.move_pct, MOVE_SCALE) },
+                      { key: "next_day_move_pct", label: "Next day", align: "r", render: (r: any) => <span className={signClass(r.next_day_move_pct)}>{signed(r.next_day_move_pct, 2, "%")}</span>, cellStyle: (r: any) => heat(r.next_day_move_pct, MOVE_SCALE) },
                     ]} />
                   </div>
                 )}
                 <p className="muted small">
                   "IV on the day" compares the close before the event with the close of the event session; averages of moves use absolute size. "Ordinary day"
                   is the median absolute daily move over the whole history. Event dates come from <code>fnolab/reference/events.yaml</code>, which you can extend;
-                  the daily F&O file starts in 2024, so few events are covered.
+                  the daily F&O file starts in 2024, so few events are covered. Price moves for each event are shaded by direction, full at a {MOVE_SCALE}% move.
                 </p>
               </div>
             )}

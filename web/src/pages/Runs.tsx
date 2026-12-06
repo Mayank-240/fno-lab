@@ -1,8 +1,15 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Chart, heatmapOption, Legend, lineOption } from "../components/Chart";
-import { DataTable, ErrorBox, Field, Findings, Loading, Metric } from "../components/ui";
-import { api, fdate, inr, num, signClass, useFetch } from "../lib";
+import { DataTable, Empty, ErrorBox, Field, Findings, Loading, Metric } from "../components/ui";
+import { api, fdate, heat, inr, num, signClass, useFetch } from "../lib";
+import "./backtesting.css";
+
+/** Whole numbers while a count of things counts up. */
+const whole = (x: number | null | undefined) => num(x == null ? x : Math.round(x), 0);
+const n2 = (x: number | null | undefined) => num(x, 2);
+// profit factor is shaded by its distance from break-even (1.0); full colour at 1 above or below
+const PF_SCALE = 1;
 
 export default function Runs() {
   const runs = useFetch("/runs");
@@ -18,6 +25,8 @@ export default function Runs() {
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < 6 ? [...p, id] : p));
   const names: string[] = cmp.data?.parts.map((x: any) => x.name) ?? [];
   const chart = useMemo(() => cmp.data && lineOption(cmp.data.equity, "date", [{ key: "combined", name: "All together", slot: 7 }, ...names.map((n, i) => ({ key: n, name: n, slot: i + 1 }))], { yFmt: inr, zero: true }), [cmp.data]); // eslint-disable-line
+  // rupee shading scale: the largest |net P&L| among the saved runs, computed once per list
+  const pnlScale = useMemo(() => Math.max(0, ...(runs.data ?? []).map((r: any) => Math.abs(r.net_pnl)).filter((x: number) => Number.isFinite(x))), [runs.data]);
   const corr = useMemo(() => cmp.data && heatmapOption(cmp.data.corr.names, cmp.data.corr.names, cmp.data.corr.matrix, { fmt: (v) => num(v, 2), symmetric: [-1, 1] }), [cmp.data]);
 
   async function remove(id: string, name: string) {
@@ -31,21 +40,25 @@ export default function Runs() {
     <>
       <div className="page-head"><div><h1>Saved runs</h1><div className="sub">Tick two to six runs to see them traded together as one book.</div></div></div>
       {runs.error && <ErrorBox error={runs.error} />}
-      {runs.loading && !runs.data && <Loading />}
+      {runs.loading && !runs.data && <Loading what="Loading saved runs" shape="table" />}
       {runs.data && runs.data.length === 0 && (
-        <div className="card empty"><p>No saved runs yet. Use <b>Save this run</b> on a backtest result.</p><Link className="btn primary" to="/backtest">Go to Backtest</Link></div>
+        <div className="card">
+          <Empty icon="inbox" title="No saved runs yet" action={<Link className="btn primary" to="/backtest">Run a backtest</Link>}>
+            Run a backtest, then use <b>Save this run</b> on its result to keep it here.
+          </Empty>
+        </div>
       )}
       {runs.data && runs.data.length > 0 && (
         <div className="stack">
           {picked.length >= 2 && cmp.error && <ErrorBox error={cmp.error} />}
-          {picked.length >= 2 && !cmp.data && !cmp.error && <Loading />}
+          {picked.length >= 2 && !cmp.data && !cmp.error && <Loading what="Combining runs" shape="page" />}
           {picked.length >= 2 && cmp.data && (
-            <>
+            <div className="stack stagger">
               <div className="metrics">
-                <Metric label="Combined net P&L" value={inr(cmp.data.net_pnl)} cls={signClass(cmp.data.net_pnl)} />
-                <Metric label="Combined max drawdown" value={inr(cmp.data.max_drawdown)} sub={`separately they add up to ${inr(cmp.data.sum_of_solo_drawdowns)}`} />
-                <Metric label="Sharpe (daily)" value={num(cmp.data.sharpe_daily, 2)} />
-                <Metric label="Peak margin together (estimate)" value={inr(cmp.data.peak_margin_estimate)} />
+                <Metric label="Combined net P&L" n={cmp.data.net_pnl} fmt={inr} cls={signClass(cmp.data.net_pnl)} />
+                <Metric label="Combined max drawdown" n={cmp.data.max_drawdown} fmt={inr} sub={`separately they add up to ${inr(cmp.data.sum_of_solo_drawdowns)}`} />
+                <Metric label="Sharpe (daily)" n={cmp.data.sharpe_daily} fmt={n2} />
+                <Metric label="Peak margin together (estimate)" n={cmp.data.peak_margin_estimate} fmt={inr} />
               </div>
               <div className="card">
                 <h3>Cumulative net P&L (₹), one unit of each</h3>
@@ -65,15 +78,15 @@ export default function Runs() {
                   <Field label="Vega limit (₹ per volatility point)" hint="Flags closes where the book's net vega, long or short, was beyond this"><input type="number" min={0} placeholder="none" value={limits.vega} onChange={(e) => setLimits({ ...limits, vega: e.target.value })} /></Field>
                 </div>
                 {greeks.error && <ErrorBox error={greeks.error} />}
-                {!g && !greeks.error && <Loading />}
+                {!g && !greeks.error && <Loading what="Adding up the book" shape="metrics" />}
                 {g && (
                   <div className="stack">
                     {g.available && (
                       <div className="metrics">
-                        <Metric label="Peak net delta" value={num(g.peak_abs_delta, 0)} sub={`on ${fdate(g.peak_abs_delta_day)}`} />
-                        <Metric label="Peak net vega" value={inr(g.peak_abs_vega)} sub={`on ${fdate(g.peak_abs_vega_day)}`} />
-                        <Metric label="Closes with a position" value={num(g.days_with_overnight_risk, 0)} sub={`of ${num(g.days, 0)}`} />
-                        <Metric label="Closes beyond a limit" value={g.delta_breach_days == null && g.vega_breach_days == null ? "–" : num((g.delta_breach_days ?? 0) + (g.vega_breach_days ?? 0), 0)}
+                        <Metric label="Peak net delta" n={g.peak_abs_delta} fmt={whole} sub={`on ${fdate(g.peak_abs_delta_day)}`} />
+                        <Metric label="Peak net vega" n={g.peak_abs_vega} fmt={inr} sub={`on ${fdate(g.peak_abs_vega_day)}`} />
+                        <Metric label="Closes with a position" n={g.days_with_overnight_risk} fmt={whole} sub={`of ${num(g.days, 0)}`} />
+                        <Metric label="Closes beyond a limit" n={g.delta_breach_days == null && g.vega_breach_days == null ? null : (g.delta_breach_days ?? 0) + (g.vega_breach_days ?? 0)} fmt={whole}
                                 sub={g.delta_breach_days == null && g.vega_breach_days == null ? "set a limit above" : `delta ${g.delta_breach_days ?? "–"} · vega ${g.vega_breach_days ?? "–"}`} />
                       </div>
                     )}
@@ -87,7 +100,7 @@ export default function Runs() {
                   </div>
                 )}
               </div>
-            </>
+            </div>
           )}
           <div className="card flush">
             <DataTable rows={runs.data} cols={[
@@ -97,11 +110,11 @@ export default function Runs() {
               { key: "underlying", label: "Underlying" },
               { key: "start", label: "From", render: (r: any) => fdate(r.start) },
               { key: "end", label: "To", render: (r: any) => fdate(r.end) },
-              { key: "net_pnl", label: "Net P&L", align: "r", render: (r: any) => <span className={signClass(r.net_pnl)}>{inr(r.net_pnl)}</span> },
+              { key: "net_pnl", label: "Net P&L", align: "r", render: (r: any) => <span className={signClass(r.net_pnl)}>{inr(r.net_pnl)}</span>, cellStyle: (r: any) => heat(r.net_pnl, pnlScale) },
               { key: "max_drawdown", label: "Max drawdown", align: "r", render: (r: any) => inr(r.max_drawdown) },
               { key: "trades", label: "Trades", align: "r", render: (r: any) => num(r.trades, 0) },
               { key: "win_rate_pct", label: "Win rate", align: "r", render: (r: any) => num(r.win_rate_pct, 1, "%") },
-              { key: "profit_factor", label: "Profit factor", align: "r", render: (r: any) => num(r.profit_factor, 2) },
+              { key: "profit_factor", label: "Profit factor", align: "r", render: (r: any) => num(r.profit_factor, 2), cellStyle: (r: any) => heat(typeof r.profit_factor === "number" ? r.profit_factor - 1 : null, PF_SCALE) },
               { key: "slippage_pct", label: "Slippage %", align: "r" },
               { key: "del", label: "", render: (r: any) => <button className="btn ghost danger" onClick={() => remove(r.id, r.name)}>Delete</button> },
             ]} />

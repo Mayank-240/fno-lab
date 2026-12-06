@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Chart, heatmapOption, lineOption, signedBarOption } from "../components/Chart";
-import { DataTable, ErrorBox, Field, Findings, JobProgress, Loading, Metric, Tabs } from "../components/ui";
-import { api, fdate, inr, num, useFetch, useJob } from "../lib";
+import { DataTable, Empty, ErrorBox, Field, Findings, JobProgress, Loading, Metric, Tabs } from "../components/ui";
+import { api, celebrate, fdate, heat, inr, num, useFetch, useJob } from "../lib";
+import "./backtesting.css";
 
 const BUILDER_PARAMS: Record<string, string> = {
   "legs.*.sl_pct": "Stop-loss % (all legs)", "legs.*.target_pct": "Target % (all legs)", "legs.*.strike.value": "Strike value (all legs)",
@@ -21,6 +22,11 @@ const METRICS: Record<string, string> = {
   win_rate_pct: "Win rate %", profit_factor: "Profit factor", sharpe_daily: "Sharpe (daily)",
 };
 const RUPEES = new Set(["net_pnl", "max_drawdown"]);
+/** Whole numbers while a count of things counts up. */
+const whole = (x: number | null | undefined) => num(x == null ? x : Math.round(x), 0);
+const pct0 = (x: number | null | undefined) => num(x, 0, "%");
+// Fixed shading scales for the results table (full colour at this size): P&L / drawdown 3, Sharpe 2, profit factor 1 above or below break-even (1.0).
+const RATIO_SCALE = 3, SHARPE_SCALE = 2, PF_SCALE = 1;
 
 function parseValues(text: string, path: string): (string | number)[] {
   const parts = text.split(",").map((s) => s.trim()).filter(Boolean);
@@ -32,6 +38,9 @@ function parseValues(text: string, path: string): (string | number)[] {
   if (nums.some(Number.isNaN)) throw new Error("Values must be numbers separated by commas.");
   return nums;
 }
+
+// A sweep the user started on this page; its result gets one sweep of light when it arrives. Module level so a remount on navigation cannot lose it.
+let justRan: string | null = null;
 
 export default function Sweep() {
   const { id } = useParams();
@@ -75,9 +84,10 @@ export default function Sweep() {
     }
   }, [params, sweep.data?.id]); // eslint-disable-line
 
+  const resultRef = useRef<HTMLDivElement>(null), tabsRef = useRef<HTMLDivElement>(null);
   const job = useJob(jobId, (j) => {
     setJobId(null);
-    if (j.status === "done") nav(`/sweep/${j.id}`);
+    if (j.status === "done") { justRan = j.id; nav(`/sweep/${j.id}`); }
     else setErr(j.error ?? "The sweep failed.");
   });
 
@@ -94,6 +104,11 @@ export default function Sweep() {
   }
 
   const s = sweep.data;
+  useEffect(() => {
+    if (s && justRan && s.id === justRan) { justRan = null; celebrate(resultRef.current ?? tabsRef.current); }
+  }, [s]);
+  // rupee shading scale: the largest |net P&L| in this sweep's table, computed once per sweep
+  const pnlScale = useMemo(() => Math.max(0, ...(s?.rows ?? []).map((r: any) => Math.abs(r.net_pnl)).filter((x: number) => Number.isFinite(x))), [s]);
   const fmt = RUPEES.has(metric) ? (v: number) => inr(v) : (v: number) => num(v, 2);
   const chart = useMemo(() => {
     if (!s) return null;
@@ -111,9 +126,10 @@ export default function Sweep() {
     return (
       <>
         <div className="page-head"><div><h1>Parameter sweep</h1><div className="sub">Vary one or two settings of a strategy and see how the result changes.</div></div></div>
-        <div className="card empty">
-          <p>A sweep starts from a backtest. Run one, then choose <b>Sweep parameters</b> on its result.</p>
-          <Link className="btn primary" to="/backtest">Go to Backtest</Link>
+        <div className="card">
+          <Empty icon="flask" title="Start a sweep from a backtest" action={<Link className="btn primary" to="/backtest">Go to Backtest</Link>}>
+            A sweep starts from a backtest. Run one, then choose <b>Sweep parameters</b> on its result.
+          </Empty>
         </div>
         {kept.data?.length > 0 && (
           <div className="card flush" style={{ marginTop: 14 }}>
@@ -129,7 +145,7 @@ export default function Sweep() {
     );
   }
   if (sweep.error || source.error) return <ErrorBox error={(sweep.error || source.error)!} />;
-  if (!spec) return <Loading />;
+  if (!spec) return <Loading shape="page" />;
   const label = (k: string) => (params as any)[k] ?? k;
 
   return (
@@ -152,9 +168,9 @@ export default function Sweep() {
         </div>
         {err && <ErrorBox error={err} />}
         <JobProgress job={job} label="Running sweep" />
-        {id && sweep.loading && !s && <Loading what="Loading sweep" />}
+        {id && sweep.loading && !s && <Loading what="Loading sweep" shape="chart" />}
         {s && !jobId && (
-          <div className="row">
+          <div className="row" ref={tabsRef}>
             <div style={{ flex: 1 }}><Tabs tabs={["Sweep", "Walk-forward", "Cross-validation"]} value={tab} onChange={setTab} /></div>
             <button className="btn" style={{ marginBottom: 16 }} onClick={toggleKeep} title="Unkept sweeps are removed once 60 newer jobs exist">{s.kept ? "Kept ✓ (click to release)" : "Keep this sweep"}</button>
           </div>
@@ -170,15 +186,15 @@ export default function Sweep() {
               </div>
             </div>
             {walk.error && <ErrorBox error={walk.error} />}
-            {walk.loading && !walk.data && <Loading />}
+            {walk.loading && !walk.data && <Loading what="Walking forward" shape="page" />}
             {walk.data && (
-              <>
+              <div className="stack stagger">
                 {walk.data.windows.length > 0 && (
                   <div className="metrics">
-                    <Metric label="Out-of-sample net P&L" value={inr(walk.data.oos_net_pnl)} sub={`${walk.data.oos_days} unseen sessions`} />
-                    <Metric label="Out-of-sample max drawdown" value={inr(walk.data.oos_max_drawdown)} />
-                    <Metric label="Kept out of sample" value={walk.data.efficiency != null ? num(walk.data.efficiency * 100, 0, "%") : "–"} sub="of training profit per day" />
-                    <Metric label="Steps" value={walk.data.windows.length} />
+                    <Metric label="Out-of-sample net P&L" n={walk.data.oos_net_pnl} fmt={inr} sub={`${walk.data.oos_days} unseen sessions`} />
+                    <Metric label="Out-of-sample max drawdown" n={walk.data.oos_max_drawdown} fmt={inr} />
+                    <Metric label="Kept out of sample" n={walk.data.efficiency != null ? walk.data.efficiency * 100 : null} fmt={pct0} sub="of training profit per day" />
+                    <Metric label="Steps" n={walk.data.windows.length} fmt={whole} />
                   </div>
                 )}
                 <div className="card"><h2>What walk-forward says</h2><Findings items={walk.data.findings} /></div>
@@ -197,7 +213,7 @@ export default function Sweep() {
                   </div>
                 )}
                 <p className="muted small">Windows are cut from one full-period run per setting. That is exact for intraday strategies; a positional trade open across a window edge is split between the two windows.</p>
-              </>
+              </div>
             )}
           </>
         )}
@@ -211,27 +227,27 @@ export default function Sweep() {
               </div>
             </div>
             {cv.error && <ErrorBox error={cv.error} />}
-            {cv.loading && !cv.data && <Loading />}
+            {cv.loading && !cv.data && <Loading what="Cross-validating" shape="page" />}
             {cv.data && (
-              <>
+              <div className="stack stagger">
                 {cv.data.result && (
                   <div className="metrics">
-                    <Metric label="Paths that lose" value={num(cv.data.result.path_loss_share * 100, 0, "%")} sub={`of ${cv.data.result.paths} full-length paths`} />
-                    <Metric label="Splits that lose" value={num(cv.data.result.split_loss_share * 100, 0, "%")} sub={`of ${cv.data.result.splits} splits`} />
-                    <Metric label="Median path" value={inr(cv.data.result.path_pnl.median)} sub={`${inr(cv.data.result.path_pnl.min)} to ${inr(cv.data.result.path_pnl.max)}`} />
-                    <Metric label="Best setting, tuned on everything" value={inr(cv.data.result.in_sample_best_total)} sub="the figure a plain sweep shows" />
+                    <Metric label="Paths that lose" n={cv.data.result.path_loss_share * 100} fmt={pct0} sub={`of ${cv.data.result.paths} full-length paths`} />
+                    <Metric label="Splits that lose" n={cv.data.result.split_loss_share * 100} fmt={pct0} sub={`of ${cv.data.result.splits} splits`} />
+                    <Metric label="Median path" n={cv.data.result.path_pnl.median} fmt={inr} sub={`${inr(cv.data.result.path_pnl.min)} to ${inr(cv.data.result.path_pnl.max)}`} />
+                    <Metric label="Best setting, tuned on everything" n={cv.data.result.in_sample_best_total} fmt={inr} sub="the figure a plain sweep shows" />
                   </div>
                 )}
                 <div className="card"><h2>What cross-validation says</h2><Findings items={cv.data.findings} /></div>
                 {cvChart && <div className="card"><h3>Net P&L of each unseen-data path (₹)</h3><Chart option={cvChart} height={240} label="Net profit and loss of each cross-validation path" />
                   <p className="muted small">Each bar is a whole-period result stitched from blocks the chosen setting was not tuned on. On intraday strategies there are no overlapping trades to purge; set an embargo for strategies that hold overnight.</p></div>}
-              </>
+              </div>
             )}
           </>
         )}
         {s && !jobId && tab === "Sweep" && (
-          <>
-            <div className="card">
+          <div className="stack stagger" key={s.id}>
+            <div className="card" ref={resultRef}>
               <div className="card-head">
                 <h2>{METRICS[metric]}{s.keys[1] ? ` by ${label(s.keys[0]).toLowerCase()} and ${label(s.keys[1]).toLowerCase()}` : ` by ${label(s.keys[0]).toLowerCase()}`}</h2>
                 <select style={{ width: 240 }} aria-label="Measure" value={metric} onChange={(e) => setMetric(e.target.value)}>{Object.entries(METRICS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -243,16 +259,16 @@ export default function Sweep() {
             <div className="card flush">
               <DataTable rows={s.rows} initialSort={{ key: metric, dir: -1 }} cols={[
                 ...s.keys.map((k: string) => ({ key: k, label: label(k), align: "r" as const })),
-                { key: "net_pnl", label: "Net P&L", align: "r" as const, render: (r: any) => inr(r.net_pnl) },
+                { key: "net_pnl", label: "Net P&L", align: "r" as const, render: (r: any) => inr(r.net_pnl), cellStyle: (r: any) => heat(r.net_pnl, pnlScale) },
                 { key: "max_drawdown", label: "Max drawdown", align: "r" as const, render: (r: any) => inr(r.max_drawdown) },
-                { key: "return_over_max_drawdown", label: "P&L / drawdown", align: "r" as const, render: (r: any) => num(r.return_over_max_drawdown, 2) },
+                { key: "return_over_max_drawdown", label: "P&L / drawdown", align: "r" as const, render: (r: any) => num(r.return_over_max_drawdown, 2), cellStyle: (r: any) => heat(r.return_over_max_drawdown, RATIO_SCALE) },
                 { key: "win_rate_pct", label: "Win rate %", align: "r" as const, render: (r: any) => num(r.win_rate_pct, 1) },
-                { key: "profit_factor", label: "Profit factor", align: "r" as const, render: (r: any) => num(r.profit_factor, 2) },
-                { key: "sharpe_daily", label: "Sharpe", align: "r" as const, render: (r: any) => num(r.sharpe_daily, 2) },
+                { key: "profit_factor", label: "Profit factor", align: "r" as const, render: (r: any) => num(r.profit_factor, 2), cellStyle: (r: any) => heat(typeof r.profit_factor === "number" ? r.profit_factor - 1 : null, PF_SCALE) },
+                { key: "sharpe_daily", label: "Sharpe", align: "r" as const, render: (r: any) => num(r.sharpe_daily, 2), cellStyle: (r: any) => heat(r.sharpe_daily, SHARPE_SCALE) },
                 { key: "trades", label: "Trades", align: "r" as const },
               ]} />
             </div>
-          </>
+          </div>
         )}
       </div>
     </>

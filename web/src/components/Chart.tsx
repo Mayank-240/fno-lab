@@ -3,7 +3,7 @@ import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent,
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { createContext, useContext, useEffect, useMemo, useRef } from "react";
-import { compact, num } from "../lib";
+import { canAnimate, compact, num } from "../lib";
 
 echarts.use([LineChart, BarChart, HeatmapChart, GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent, CanvasRenderer]);
 
@@ -19,24 +19,62 @@ function tokens(): Tokens {
 
 export type OptionFn = (t: Tokens) => Record<string, any>;
 
-export function Chart({ option, height = 300, label }: { option: OptionFn; height?: number; label: string }) {
+/** Text on wide screens is scaled by --k in CSS; chart labels are plain numbers, so scale them the same way. */
+function scaleFonts(o: any, k: number): any {
+  if (k === 1 || !o || typeof o !== "object") return o;
+  if (Array.isArray(o)) { if (o.length && typeof o[0] === "object") o.forEach((x) => scaleFonts(x, k)); return o; }
+  for (const key of Object.keys(o)) {
+    if (key === "fontSize" && typeof o[key] === "number") o[key] = Math.round(o[key] * k * 10) / 10;
+    else if (key !== "data" || (Array.isArray(o[key]) && o[key].length < 400)) scaleFonts(o[key], k);
+  }
+  return o;
+}
+
+/**
+ * `onPoint(i)` reports the x position under the pointer (index into the x axis; null when the pointer leaves).
+ * `activeIndex` shows the tooltip at that x position from outside, for example while a table row is hovered.
+ */
+export function Chart({ option, height = 300, label, onPoint, activeIndex }: {
+  option: OptionFn; height?: number; label: string; onPoint?: (i: number | null) => void; activeIndex?: number | null;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   const theme = useContext(ThemeContext);
+  const drawn = useRef<string | null>(null); // theme of the last draw; null before the first
+  const onPointRef = useRef(onPoint);
+  onPointRef.current = onPoint;
   useEffect(() => {
     const c = echarts.init(el.current!);
     inst.current = c;
+    c.on("updateAxisPointer", (e: any) => { const i = e?.axesInfo?.[0]?.value; onPointRef.current?.(typeof i === "number" ? i : null); });
+    c.on("globalout", () => onPointRef.current?.(null));
     const ro = new ResizeObserver(() => c.resize());
     ro.observe(el.current!);
-    return () => { ro.disconnect(); c.dispose(); };
+    return () => { ro.disconnect(); c.dispose(); inst.current = null; drawn.current = null; };
   }, []);
   const built = useMemo(() => option, [option]);
   useEffect(() => {
     // Draw straight away. requestAnimationFrame does not fire in a background or covered
     // window, which left charts blank until the next interaction. The theme attribute is
     // set before React re-renders, so the CSS variables read here are already the new ones.
-    if (typeof built === "function") inst.current?.setOption(built(tokens()), true);
+    if (typeof built !== "function" || !inst.current) return;
+    const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--k")) || 1;
+    const opt = scaleFonts(built(tokens()), k);
+    const points = (opt.series ?? []).reduce((n: number, s: any) => Math.max(n, s?.data?.length ?? 0), 0);
+    // animate only when it will be seen and the series is short enough to stay smooth; otherwise draw the final state
+    const animate = canAnimate() && points <= 1500;
+    Object.assign(opt, { animation: animate, animationDuration: 600, animationEasing: "cubicOut", animationDurationUpdate: 320, animationEasingUpdate: "cubicOut" });
+    const fresh = drawn.current === null || drawn.current !== theme;
+    // first draw and theme changes replace everything; later changes merge, so lines and bars move to their new values
+    inst.current.setOption(opt, fresh ? { notMerge: true } : { replaceMerge: ["series", "xAxis", "yAxis", "visualMap"] });
+    drawn.current = theme;
   }, [built, theme]);
+  useEffect(() => {
+    const c = inst.current;
+    if (!c || activeIndex === undefined) return;
+    if (activeIndex === null || activeIndex < 0) c.dispatchAction({ type: "hideTip" });
+    else c.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: activeIndex });
+  }, [activeIndex]);
   return <div ref={el} className="chart" style={{ height }} role="img" aria-label={label} />;
 }
 

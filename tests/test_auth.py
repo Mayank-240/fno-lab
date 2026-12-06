@@ -48,7 +48,7 @@ def test_password_file_is_private_and_holds_no_password(locked):
 
 PATHS = ["/api/status", "/api/docs", "/api/openapi.json", "/api/session", "/api/strategies", "/api/data/refresh",
          "/api/screener", "/api/portfolio/import/kite", "/api/volatility/NIFTY", "/api/participants", "/api/nothing",
-         "/api/signals", "/api/signals/stock/RELIANCE", "/api/signals/test", "/api/signals/pooled", "/api/signals/pooled/x", "/api/signals/sensitivity/RELIANCE"]
+         "/api/signals", "/api/signals/stock/RELIANCE", "/api/signals/test", "/api/signals/pooled", "/api/signals/pooled/x", "/api/signals/sensitivity/RELIANCE", "/api/stocks/sparks", "/api/market/tiles"]
 
 
 @pytest.mark.parametrize("path", PATHS)

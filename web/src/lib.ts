@@ -104,3 +104,49 @@ export function fdate(s: unknown): string {
   return s.length >= 16 ? `${d} ${s.slice(11, 16)}` : d;
 }
 export const signClass = (x: unknown) => (isNum(x) ? (x > 0 ? "up" : x < 0 ? "down" : "") : "");
+
+// ------------------------------------------------------------------ motion and colour helpers
+/** Motion is only played when it can actually be seen: a hidden tab does not run animation frames, and
+ *  some people ask their device for less motion. Everything animated must look right when this is false. */
+export function canAnimate(): boolean {
+  try { return document.visibilityState === "visible" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
+}
+
+/** Counts from the previous value (0 the first time) to `target`. Returns `target` itself whenever motion is off. */
+export function useCountUp(target: number | null | undefined, ms = 550): number | null | undefined {
+  const [v, setV] = useState<number | null | undefined>(() => (isNum(target) && canAnimate() ? 0 : target));
+  const shown = useRef<number>(0);
+  useEffect(() => {
+    if (!isNum(target)) { setV(target); return; }
+    const start = shown.current;
+    shown.current = target;
+    if (!canAnimate() || start === target) { setV(target); return; }
+    let raf = 0;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / ms);
+      setV(start + (target - start) * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    const guard = window.setTimeout(() => setV(target), ms + 300); // frames can stall; never leave a half-counted number
+    return () => { cancelAnimationFrame(raf); clearTimeout(guard); };
+  }, [target, ms]);
+  return v;
+}
+
+/** Background for a table cell, in the same green and red as signed figures: stronger as |v| approaches `scale`. */
+export function heat(v: unknown, scale: number): { background: string } | undefined {
+  if (!isNum(v) || !(scale > 0) || v === 0) return undefined;
+  const a = Math.round(Math.min(1, Math.abs(v) / scale) * 30);
+  return a < 2 ? undefined : { background: `color-mix(in srgb, var(--${v > 0 ? "up-text" : "down-text"}) ${a}%, transparent)` };
+}
+
+/** One sweep of light across an element (a finished run). Does nothing when motion is off. */
+export function celebrate(el: HTMLElement | null) {
+  if (!el || !canAnimate()) return;
+  el.classList.remove("celebrate");
+  void el.offsetWidth; // restart the animation
+  el.classList.add("celebrate");
+  window.setTimeout(() => el.classList.remove("celebrate"), 1200);
+}

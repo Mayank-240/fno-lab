@@ -1,7 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { Chart, signedBarOption } from "../components/Chart";
-import { DataTable, ErrorBox, Findings, Loading, Metric, Tabs } from "../components/ui";
+import { DataTable, Empty, ErrorBox, Findings, Loading, Metric, Tabs } from "../components/ui";
 import { api, fdate, inr, num, pct, signClass, signed } from "../lib";
+import "./backtesting.css";
+
+/** Whole numbers while a count of things counts up. */
+const whole = (x: number | null | undefined) => num(x == null ? x : Math.round(x), 0);
+const adverse = (x: number | null | undefined) => (x != null ? signed(x, 2, "%") : "–");
 
 const FIELDS: [string, string][] = [["symbol", "Trading symbol"], ["time", "Trade time"], ["side", "Buy / sell"], ["qty", "Quantity"], ["price", "Price"]];
 
@@ -41,8 +46,12 @@ export default function Journal() {
       </div>
       {err && <ErrorBox error={err} />}
       {!parsed && !res && (
-        <div className="card empty"><p><b>No tradebook loaded.</b> A CSV or Excel export with one row per fill: trading symbol (for example NIFTY26DEC25000CE), time, buy or sell, quantity and price.</p>
-          <p className="muted small">Fill quality is measured for NIFTY, BANKNIFTY and SENSEX contracts, which have minute data. Stock and other index F&O trades are still read for P&L and charges. The file stays on this machine.</p></div>
+        <div className="card">
+          <Empty icon="upload" title="No tradebook loaded" action={<button className="btn primary" onClick={() => fileRef.current?.click()}>Upload tradebook</button>}>
+            A CSV or Excel export with one row per fill: trading symbol (for example NIFTY26DEC25000CE), time, buy or sell, quantity and price.
+          </Empty>
+          <p className="muted small bt-note">Fill quality is measured for NIFTY, BANKNIFTY and SENSEX contracts, which have minute data. Stock and other index F&O trades are still read for P&L and charges. The file stays on this machine.</p>
+        </div>
       )}
       {parsed && (
         <div className="card" style={{ marginBottom: 16 }}>
@@ -58,16 +67,16 @@ export default function Journal() {
           </div>
         </div>
       )}
-      {busy && <Loading what="Matching fills to minute data" />}
+      {busy && !res && <Loading what="Matching fills to minute data" shape="page" />}
       {res && (
-        <div className="stack">
+        <div className="stack stagger">
           <div className="metrics">
-            <Metric label="Fills" value={num(s.fills, 0)} sub={`${num(s.matched ?? 0, 0)} matched to a minute bar${s.no_minute_data ? `, ${num(s.no_minute_data, 0)} without minute data` : ""}`} />
-            <Metric label="Cost against mid-range" value={s.avg_adverse_pct != null ? signed(s.avg_adverse_pct, 2, "%") : "–"} sub={s.adverse_rupees != null ? `${inr(s.adverse_rupees)} in total` : "no matched fills"} />
-            <Metric label="Round trips" value={num(s.round_trips ?? 0, 0)} sub={s.win_rate_pct != null ? `${pct(s.win_rate_pct)} winners` : undefined} />
-            <Metric label="Gross P&L" value={inr(s.gross_pnl)} cls={signClass(s.gross_pnl)} />
-            <Metric label="Estimated charges" value={inr(s.costs)} />
-            <Metric label="Net P&L" value={inr(s.net_pnl)} cls={signClass(s.net_pnl)} />
+            <Metric label="Fills" n={s.fills} fmt={whole} sub={`${num(s.matched ?? 0, 0)} matched to a minute bar${s.no_minute_data ? `, ${num(s.no_minute_data, 0)} without minute data` : ""}`} />
+            <Metric label="Cost against mid-range" n={s.avg_adverse_pct} fmt={adverse} sub={s.adverse_rupees != null ? `${inr(s.adverse_rupees)} in total` : "no matched fills"} />
+            <Metric label="Round trips" n={s.round_trips ?? 0} fmt={whole} sub={s.win_rate_pct != null ? `${pct(s.win_rate_pct)} winners` : undefined} />
+            <Metric label="Gross P&L" n={s.gross_pnl} fmt={inr} cls={signClass(s.gross_pnl)} />
+            <Metric label="Estimated charges" n={s.costs} fmt={inr} />
+            <Metric label="Net P&L" n={s.net_pnl} fmt={inr} cls={signClass(s.net_pnl)} />
           </div>
           <div className="card">
             <Tabs tabs={["Findings", "Fills", "Round trips", "By hour"]} value={tab} onChange={setTab} />
@@ -86,8 +95,8 @@ export default function Journal() {
               { key: "exit_time", label: "Exit", render: (r: any) => fdate(r.exit_time) }, { key: "exit_price", label: "Exit price", align: "r", render: (r: any) => num(r.exit_price, 2) },
               { key: "costs", label: "Charges", align: "r", render: (r: any) => inr(r.costs) },
               { key: "net_pnl", label: "Net P&L", align: "r", render: (r: any) => <span className={signClass(r.net_pnl)}>{inr(r.net_pnl)}</span> },
-            ]} /> : <div className="empty">No closed round trips in this file.</div>)}
-            {tab === "By hour" && (hours ? <><h3>Net P&L by hour of exit (₹)</h3><Chart option={hours} height={240} label="Net profit and loss by hour of exit" /></> : <div className="empty">No closed round trips in this file.</div>)}
+            ]} /> : <Empty icon="search" title="No closed round trips">Every position in this file is still open, or has no closing fill, so there is nothing to pair up yet.</Empty>)}
+            {tab === "By hour" && (hours ? <><h3>Net P&L by hour of exit (₹)</h3><Chart option={hours} height={240} label="Net profit and loss by hour of exit" /></> : <Empty icon="chart" title="No closed round trips">Results by hour are measured on closed round trips, and this file has none.</Empty>)}
           </div>
         </div>
       )}

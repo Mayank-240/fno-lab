@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { Ref, useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { areaOption, Chart, lineOption, signedBarOption } from "./Chart";
-import { Col, DataTable, ErrorBox, Findings, Loading, Metric, Modal, Tabs } from "./ui";
-import { api, fdate, inr, num, pct, signClass } from "../lib";
+import { Col, DataTable, Empty, ErrorBox, Findings, Loading, Metric, Modal, Tabs } from "./ui";
+import { api, fdate, heat, inr, num, pct, signClass } from "../lib";
+import "../pages/backtesting.css";
 import { Legend } from "./Chart";
 
 const DETAIL: [string, string, (v: any) => string][] = [
@@ -36,7 +37,30 @@ const TRADE_COLS: Col<any>[] = [
   { key: "net_pnl", label: "Net P&L", align: "r", render: (r) => <span className={signClass(r.net_pnl)}>{inr(r.net_pnl)}</span> },
 ];
 
-export default function ResultView({ r }: { r: any }) {
+/** Whole numbers while a count of things counts up. */
+const whole = (x: number | null | undefined) => num(x == null ? x : Math.round(x), 0);
+const n2 = (x: number | null | undefined) => num(x, 2);
+const day = (t: unknown) => (typeof t === "string" ? t.slice(0, 10) : "");
+
+/** Index of the last plotted time at or before `t` ("YYYY-MM-DDTHH:MM" strings compare in time order), or -1. */
+function barAtOrBefore(ts: string[], t: unknown): number {
+  if (typeof t !== "string" || !ts.length) return -1;
+  const k = t.slice(0, 16);
+  if (k < ts[0] || k.slice(0, 10) > ts[ts.length - 1].slice(0, 10)) return -1; // before the chart, or after a truncated chart ends
+  let lo = 0, hi = ts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ts[mid] <= k) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
+/** Net P&L cells shaded by size. The scale is the 95th percentile of |net P&L| over all legs, so one outsized stop does not wash out the rest. */
+function pnlScale(trades: any[]): number {
+  const a = trades.map((t) => Math.abs(t.net_pnl)).filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
+  return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.95))] : 0;
+}
+const withPnlHeat = (cols: Col<any>[], scale: number): Col<any>[] => cols.map((c) => (c.key === "net_pnl" ? { ...c, cellStyle: (row: any) => heat(row.net_pnl, scale) } : c));
+
+/** `animKey` decides when the result counts as new (it rises in again); it defaults to the result id. */
+export default function ResultView({ r, metricsRef, animKey }: { r: any; metricsRef?: Ref<HTMLDivElement>; animKey?: string }) {
   const [tab, setTab] = useState("Equity");
   const [bd, setBd] = useState("Year");
   const [printing, setPrinting] = useState(false);
@@ -55,17 +79,37 @@ export default function ResultView({ r }: { r: any }) {
   const [drill, setDrill] = useState<number | null>(null);
   const bdRows: any[] = r.breakdowns?.[bd] ?? [];
   const bdChart = useMemo(() => signedBarOption(bdRows.map((x) => x.key), bdRows.map((x) => x.Net), "Net P&L", inr), [bdRows]);
-  if (!r.daily.length) return <div className="card empty">No sessions in that date range.</div>;
+
+  // linking the trade log and the cumulative P&L chart: daily x values are session dates, trades carry entry and exit timestamps
+  const dateIdx = useMemo(() => new Map<string, number>(r.daily.map((d: any, i: number) => [day(d.date), i])), [r]);
+  const scale = useMemo(() => pnlScale(r.trades), [r]);
+  const tradeCols = useMemo(() => withPnlHeat(TRADE_COLS, scale), [scale]);
+  const [rowTip, setRowTip] = useState<number | null>(null); // chart tooltip position asked for by a hovered row
+  const [chartDay, setChartDay] = useState<string | null>(null); // session under the pointer on the chart
+  const onTradeHover = (row: any | null) => {
+    if (!row) { setRowTip(null); setChartDay(null); return; }
+    setRowTip(dateIdx.get(day(row.exit_time)) ?? dateIdx.get(day(row.entry_time)) ?? null);
+  };
+  const onEquityPoint = (i: number | null) => setChartDay(i == null ? null : day(r.daily[i]?.date) || null);
+  const dayLegs = useMemo(() => {
+    if (!chartDay) return null;
+    const legs = r.trades.filter((t: any) => day(t.exit_time) === chartDay);
+    return { n: legs.length, net: legs.reduce((a: number, t: any) => a + (Number.isFinite(t.net_pnl) ? t.net_pnl : 0), 0) };
+  }, [chartDay, r]);
+  const tradeRowClass = (row: any) => (chartDay && (day(row.exit_time) === chartDay || day(row.entry_time) === chartDay) ? "active" : undefined);
+
+  if (!r.daily.length) return <div className="card"><Empty icon="chart" title="No sessions in that date range">The archive has no trading sessions between these dates. Pick dates inside the range shown under the form and run again.</Empty></div>;
   return (
-    <div className="stack">
-      <div className="metrics">
-        <Metric label="Net P&L" value={inr(s.net_pnl)} cls={signClass(s.net_pnl)} sub={`${inr(s.total_costs)} costs`} />
-        <Metric label="Return on capital / year" value={pct(s.annual_return_pct_of_capital)} sub={`on ${inr(r.spec.capital)}`} />
-        <Metric label="Peak margin (estimate)" value={inr(s.peak_margin_estimate)} sub={s.annual_return_pct_of_peak_margin != null ? `${pct(s.annual_return_pct_of_peak_margin)} a year on it` : "long-only: no margin"} />
-        <Metric label="Max drawdown" value={inr(s.max_drawdown)} sub={`${pct(s.max_drawdown_pct_of_capital)} of capital`} />
-        <Metric label="Trades" value={num(s.trades, 0)} sub={`${num(s.years, 1)} years`} />
-        <Metric label="Win rate" value={pct(s.win_rate_pct)} sub={`avg ${inr(s.expectancy_per_trade)} per trade`} />
-        <Metric label="Profit factor" value={num(s.profit_factor, 2)} sub={`Sharpe ${num(s.sharpe_daily, 2)}`} />
+    <>
+    <div className="stack stagger" key={animKey ?? r.id}>
+      <div className="metrics" ref={metricsRef}>
+        <Metric label="Net P&L" n={s.net_pnl} fmt={inr} cls={signClass(s.net_pnl)} sub={`${inr(s.total_costs)} costs`} />
+        <Metric label="Return on capital / year" n={s.annual_return_pct_of_capital} fmt={pct} sub={`on ${inr(r.spec.capital)}`} />
+        <Metric label="Peak margin (estimate)" n={s.peak_margin_estimate} fmt={inr} sub={s.annual_return_pct_of_peak_margin != null ? `${pct(s.annual_return_pct_of_peak_margin)} a year on it` : "long-only: no margin"} />
+        <Metric label="Max drawdown" n={s.max_drawdown} fmt={inr} sub={`${pct(s.max_drawdown_pct_of_capital)} of capital`} />
+        <Metric label="Trades" n={s.trades} fmt={whole} sub={`${num(s.years, 1)} years`} />
+        <Metric label="Win rate" n={s.win_rate_pct} fmt={pct} sub={`avg ${inr(s.expectancy_per_trade)} per trade`} />
+        <Metric label="Profit factor" n={s.profit_factor} fmt={n2} sub={`Sharpe ${num(s.sharpe_daily, 2)}`} />
       </div>
       <div className="card">
         <Tabs tabs={["Equity", "Can I trust this?", "Breakdowns", "Trade log", "All numbers"]} value={tab} onChange={setTab} />
@@ -100,7 +144,7 @@ export default function ResultView({ r }: { r: any }) {
           </>
         )}
         {show("Breakdowns") && (
-          Object.keys(r.breakdowns ?? {}).length === 0 ? <div className="empty">No trades.</div> : (
+          Object.keys(r.breakdowns ?? {}).length === 0 ? <Empty icon="chart" title="No trades">The strategy never entered a position in this period, so there is nothing to break down.</Empty> : (
             <div className="stack">
               <div className="chips">
                 {Object.keys(r.breakdowns).map((k) => <button key={k} className={`chip ${k === bd ? "on" : ""}`} onClick={() => setBd(k)}>By {k.toLowerCase()}</button>)}
@@ -117,15 +161,20 @@ export default function ResultView({ r }: { r: any }) {
           )
         )}
         {show("Trade log") && (
-          r.trades.length === 0 ? <div className="empty">No trades.</div> : (
+          r.trades.length === 0 ? <Empty icon="chart" title="No trades">The strategy never entered a position in this period. Check the entry days, time and conditions above.</Empty> : (
             <>
+              <div className="bt-strip">
+                <div className="card-head" style={{ marginBottom: 2 }}><h3 style={{ margin: 0 }}>Cumulative net P&L (₹)</h3><span className="hint">{dayLegs && chartDay
+                  ? (dayLegs.n ? <>{fdate(chartDay)}: {dayLegs.n} {dayLegs.n === 1 ? "leg" : "legs"} exited, net <span className={signClass(dayLegs.net)}>{inr(dayLegs.net)}</span>{" "}(marked on this page of the log)</> : `${fdate(chartDay)}: no legs exited`)
+                  : "Point at a row to find its exit day here; point at the chart to mark that day's legs."}</span></div>
+                <Chart option={equity} height={150} label="Cumulative net profit and loss, linked to the trade log" onPoint={onEquityPoint} activeIndex={rowTip} />
+              </div>
               <div className="row" style={{ marginBottom: 10 }}>
                 <span className="muted">{r.trades.length.toLocaleString("en-IN")} legs.{r.spec.data === "eod" ? " Daily-bar result: no minute chart." : " Click a row to see the trade on the minute chart."}</span>
                 <span className="spacer" />
                 <a className="btn" href={`/api/results/${r.id}/trades.csv`}>Download CSV</a>
               </div>
-              <DataTable rows={r.trades} cols={TRADE_COLS} pageSize={50} onRowClick={r.spec.data === "eod" ? undefined : (row) => setDrill(row.group)} />
-              {drill != null && <TradeDrill resultId={r.id} group={drill} onClose={() => setDrill(null)} />}
+              <DataTable rows={r.trades} cols={tradeCols} pageSize={50} rowClass={tradeRowClass} onRowHover={onTradeHover} onRowClick={r.spec.data === "eod" ? undefined : (row) => setDrill(row.group)} />
             </>
           )
         )}
@@ -135,15 +184,28 @@ export default function ResultView({ r }: { r: any }) {
         )}
       </div>
     </div>
+    {/* outside the rising stack: a transformed ancestor would trap the fixed-position modal */}
+    {drill != null && <TradeDrill resultId={r.id} group={drill} scale={scale} onClose={() => setDrill(null)} />}
+    </>
   );
 }
 
 
-function TradeDrill({ resultId, group, onClose }: { resultId: string; group: number; onClose: () => void }) {
+function TradeDrill({ resultId, group, scale, onClose }: { resultId: string; group: number; scale: number; onClose: () => void }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { setD(null); api.get(`/results/${resultId}/trades/${group}/chart`).then(setD, (e) => setErr(e.message)); }, [resultId, group]);
   const spot = useMemo(() => d && lineOption(d.series, "t", [{ key: "spot", name: "Spot", slot: 7 }], { yFmt: (v) => num(v, 2), axisFmt: (v) => num(v, 0) }), [d]);
+  const ts: string[] = useMemo(() => (d?.series ?? []).map((x: any) => String(x.t)), [d]);
+  const [rowTip, setRowTip] = useState<number | null>(null);
+  const [bar, setBar] = useState<number | null>(null);
+  const drillCols = useMemo(() => d && withPnlHeat(TRADE_COLS.filter((c) => !["expiry", "costs"].includes(c.key)), scale), [d, scale]);
+  const onRow = (row: any | null) => {
+    if (!row) { setRowTip(null); setBar(null); return; }
+    const i = barAtOrBefore(ts, row.exit_time);
+    setRowTip(i >= 0 ? i : barAtOrBefore(ts, row.entry_time) >= 0 ? barAtOrBefore(ts, row.entry_time) : null);
+  };
+  const rowCls = (row: any) => (bar != null && (barAtOrBefore(ts, row.entry_time) === bar || barAtOrBefore(ts, row.exit_time) === bar) ? "active" : undefined);
   const legs = useMemo(() => d && lineOption(d.series, "t", d.legs.map((n: string) => ({ key: n, name: n })), {
     yFmt: (v) => num(v, 2), axisFmt: (v) => num(v, 0),
     marks: d.marks.map((m: any) => ({ series: m.leg, x: m.t, y: m.price, kind: m.kind, label: m.kind === "entry" ? num(m.price, 2) : `${num(m.price, 2)} ${m.label}` })),
@@ -151,13 +213,13 @@ function TradeDrill({ resultId, group, onClose }: { resultId: string; group: num
   return (
     <Modal title={d ? <>Trade {group} · net <span className={signClass(d.net_pnl)}>{inr(d.net_pnl)}</span></> : `Trade ${group}`} onClose={onClose}>
       {err && <ErrorBox error={err} />}
-      {!d && !err && <Loading what="Loading minute data" />}
+      {!d && !err && <Loading what="Loading minute data" shape="chart" />}
       {d && (
         <div className="stack">
           <div><h3>Option prices (₹) · ▲ entry, □ exit</h3><Legend items={d.legs.map((n: string, i: number) => ({ name: n, slot: i + 1 }))} />
-            <Chart option={legs!} height={280} label="Minute prices of each leg with entry and exit marked" /></div>
-          <div><h3>Spot</h3><Chart option={spot!} height={180} label="Spot price over the life of the trade" /></div>
-          <DataTable rows={d.table} cols={TRADE_COLS.filter((c) => !["expiry", "costs"].includes(c.key))} />
+            <Chart option={legs!} height={280} label="Minute prices of each leg with entry and exit marked" onPoint={setBar} activeIndex={rowTip} /></div>
+          <div><h3>Spot</h3><Chart option={spot!} height={180} label="Spot price over the life of the trade" onPoint={setBar} activeIndex={rowTip} /></div>
+          <DataTable rows={d.table} cols={drillCols!} rowClass={rowCls} onRowHover={onRow} />
           <p className="muted small">{d.step_minutes > 1 ? `Shown at ${d.step_minutes}-minute steps because the trade spans several days; fills use 1-minute bars. ` : ""}
             {d.truncated ? "Only the first 12 sessions are shown. " : ""}Markers sit at the fill price, which includes slippage, so they can be off the line.</p>
         </div>

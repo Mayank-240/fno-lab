@@ -1,11 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Chart, hbarOption, heatmapOption, Legend, lineOption, signedBarOption } from "../components/Chart";
-import { DataTable, ErrorBox, Findings, Loading, Metric, Tabs } from "../components/ui";
-import { api, fdate, inr, num, pct, signClass, signed, useLocal } from "../lib";
+import { DataTable, Empty, ErrorBox, Findings, Loading, Metric, Skeleton, Tabs } from "../components/ui";
+import { api, fdate, heat, inr, num, pct, signClass, signed, useLocal } from "../lib";
+import "./research2.css";
 
 type Holding = { symbol: string; qty: number | ""; avg_price: number | "" };
 type Position = { symbol: string; expiry: string; strike: number | ""; type: string; qty: number | ""; avg_price: number | "" };
 const toNum = (v: string): number | "" => (v.trim() === "" || Number.isNaN(+v) ? "" : +v);
+/** Fixed shading scales (percent): a gain on cost or a one-year return of this size or more gets the strongest tint. */
+const PNL_SCALE = 50, RET_SCALE = 50;
+// formatters for figures that count up
+const inrN = (v: number | null | undefined) => inr(v);
+const int0 = (v: number | null | undefined) => num(v == null ? v : Math.round(v), 0);
+const dec2 = (v: number | null | undefined) => num(v, 2);
+const pct0 = (v: number | null | undefined) => pct(v, 0);
+const sgn1 = (v: number | null | undefined) => signed(v, 1, "%");
+const UPLOAD_ICON = "M12 16V4M7 9l5-5 5 5M4 20h16";
 
 export default function Portfolio() {
   const [holdings, setHoldings] = useLocal<Holding[]>("fnolab-holdings", []);
@@ -19,6 +29,30 @@ export default function Portfolio() {
   const [importing, setImporting] = useState(false);
   const [skipped, setSkipped] = useState<any[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // sections rise in once per analysis of a newly loaded portfolio (first load, upload, import), not on every edit;
+  // only blocks without inputs are re-keyed, so typing in the tables never loses focus
+  const fresh = useRef(true);
+  const [gen, setGen] = useState(0);
+  useEffect(() => {
+    if (!res) { fresh.current = true; return; }
+    if (fresh.current) { fresh.current = false; setGen((g) => g + 1); }
+  }, [res]);
+  // drop zone: count enter/leave so moving over child elements does not flicker the highlight
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
+  const dropProps = {
+    onDragEnter: (e: DragEvent) => { e.preventDefault(); depth.current += 1; setOver(true); },
+    onDragOver: (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; },
+    onDragLeave: (e: DragEvent) => { e.preventDefault(); depth.current = Math.max(0, depth.current - 1); if (!depth.current) setOver(false); },
+    onDrop: (e: DragEvent) => { e.preventDefault(); depth.current = 0; setOver(false); upload(e.dataTransfer.files?.[0]); },
+  };
+  const dropZone = (compact: boolean) => (
+    <div className={`r2-drop${compact ? " compact" : ""}${over ? " over" : ""}`} {...dropProps}>
+      <div className="r2-drop-art"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={UPLOAD_ICON} /></svg></div>
+      <div className="r2-drop-t">Drop your holdings file here or <button type="button" className="r2-choose" onClick={() => fileRef.current?.click()}>choose a file</button></div>
+      {!compact && <div className="small">CSV or Excel with a symbol column and a quantity column; title rows above the header are skipped.</div>}
+    </div>
+  );
 
   const cleanH = useMemo(() => holdings.filter((h) => h.symbol.trim() && h.qty !== "" && h.qty !== 0).map((h) => ({ symbol: h.symbol.trim().toUpperCase(), qty: +h.qty, avg_price: h.avg_price === "" ? null : +h.avg_price })), [holdings]);
   const cleanP = useMemo(() => positions.filter((p) => p.symbol.trim() && /^\d{4}-\d{2}-\d{2}$/.test(p.expiry) && p.qty !== "" && p.qty !== 0 && (p.type === "FUT" || p.strike !== ""))
@@ -49,6 +83,7 @@ export default function Portfolio() {
       avg_price: mapping.avg_price ? toNum(String(r[mapping.avg_price] ?? "").replace(/,/g, "")) : "",
     })).filter((h: Holding) => h.symbol && h.symbol !== "NAN" && h.qty !== "");
     setHoldings(rows);
+    fresh.current = true;
     setParsed(null);
     setTab("Findings");
   }
@@ -60,6 +95,7 @@ export default function Portfolio() {
       setHoldings(r.holdings.map((h: any) => ({ symbol: h.symbol, qty: h.qty, avg_price: h.avg_price ?? "" })));
       setPositions(r.positions.map((x: any) => ({ symbol: x.symbol, expiry: x.expiry, strike: x.strike, type: x.type, qty: x.qty, avg_price: x.avg_price })));
       setSkipped(r.skipped);
+      fresh.current = true;
       setParsed(null);
       setTab("Findings");
     } catch (e: any) { setErr(e.message); } finally { setImporting(false); }
@@ -69,6 +105,8 @@ export default function Portfolio() {
 
   const eq = res?.equity, fo = res?.fo;
   const full = eq && eq.total_value != null;
+  // rows to analyse but no answer yet (the request waits 500 ms after the last edit, so `busy` alone starts late)
+  const pending = busy || ((cleanH.length > 0 || cleanP.length > 0) && !res && !err);
   const weights = useMemo(() => full && hbarOption(eq.table.map((r: any) => r.symbol), eq.table.map((r: any) => +r.weight.toFixed(1)), "Weight", (v) => pct(v)), [eq]); // eslint-disable-line
   const sectors = useMemo(() => full && hbarOption(eq.sectors.map((r: any) => r.sector), eq.sectors.map((r: any) => +r.weight.toFixed(1)), "Weight", (v) => pct(v)), [eq]); // eslint-disable-line
   const curve = useMemo(() => full && lineOption(eq.curve, "d", [{ key: "portfolio", name: "Today's mix" }, { key: "bench", name: "Nifty 50" }], { yFmt: (v) => num(v, 1), axisFmt: (v) => num(v, 0) }), [eq]); // eslint-disable-line
@@ -119,8 +157,9 @@ export default function Portfolio() {
       )}
 
       {holdings.length === 0 && positions.length === 0 && !parsed && (
-        <div className="card empty">
-          <p><b>No holdings yet.</b> Upload a CSV or Excel file with a symbol column and a quantity column (title rows above the header are skipped), or add rows by hand.</p>
+        <div className="card appear">
+          {dropZone(false)}
+          <p className="muted" style={{ textAlign: "center", margin: "14px 0 10px" }}><b>No holdings yet.</b> Upload a CSV or Excel file with a symbol column and a quantity column (title rows above the header are skipped), or add rows by hand.</p>
           <div className="row" style={{ justifyContent: "center" }}>
             <button className="btn" onClick={() => { setHoldings([{ symbol: "", qty: "", avg_price: "" }]); setTab("Holdings"); }}>Add holdings by hand</button>
             <button className="btn" onClick={() => { setPositions([{ symbol: "", expiry: "", strike: "", type: "CE", qty: "", avg_price: "" }]); setTab("F&O positions"); }}>Add F&O positions</button>
@@ -130,15 +169,16 @@ export default function Portfolio() {
 
       {(holdings.length > 0 || positions.length > 0) && (
         <div className="stack">
+          {!res && !err && cleanH.length > 0 && <Skeleton shape="metrics" />}
           {full && (
-            <div className="metrics">
-              <Metric label="Value" value={inr(eq.total_value)} sub={`closing prices of ${fdate(eq.as_of)}`} />
-              <Metric label="Gain on cost" value={eq.total_cost ? inr(eq.total_value - eq.total_cost) : "–"} cls={eq.total_cost ? signClass(eq.total_value - eq.total_cost) : ""}
+            <div className="metrics appear" key={`m${gen}`}>
+              <Metric label="Value" n={eq.total_value} fmt={inrN} sub={`closing prices of ${fdate(eq.as_of)}`} />
+              <Metric label="Gain on cost" {...(eq.total_cost ? { n: eq.total_value - eq.total_cost, fmt: inrN } : { value: "–" })} cls={eq.total_cost ? signClass(eq.total_value - eq.total_cost) : ""}
                       sub={eq.total_cost ? signed((eq.total_value / eq.total_cost - 1) * 100, 1, "%") : "needs average cost"} />
-              <Metric label="Holdings" value={eq.table.length} sub={`effective ${num(eq.effective_n, 1)} by weight`} />
-              <Metric label="Beta vs Nifty 50" value={num(eq.beta, 2)} />
-              <Metric label="Volatility (1y)" value={pct(eq.vol_1y, 0)} sub={`Nifty 50: ${pct(eq.bench_vol_1y, 0)}`} />
-              <Metric label="Mix over past year" value={signed(eq.ret_1y, 1, "%")} cls={signClass(eq.ret_1y)} sub={`Nifty 50: ${signed(eq.bench_ret_1y, 1, "%")}`} />
+              <Metric label="Holdings" n={eq.table.length} fmt={int0} sub={`effective ${num(eq.effective_n, 1)} by weight`} />
+              <Metric label="Beta vs Nifty 50" n={eq.beta} fmt={dec2} />
+              <Metric label="Volatility (1y)" n={eq.vol_1y} fmt={pct0} sub={`Nifty 50: ${pct(eq.bench_vol_1y, 0)}`} />
+              <Metric label="Mix over past year" n={eq.ret_1y} fmt={sgn1} cls={signClass(eq.ret_1y)} sub={`Nifty 50: ${signed(eq.bench_ret_1y, 1, "%")}`} />
             </div>
           )}
           <div className="card">
@@ -147,22 +187,22 @@ export default function Portfolio() {
               {busy && <span className="spinner" style={{ marginBottom: 16 }} />}
             </div>
             {tab === "Findings" && (
-              !eq ? (busy ? <Loading what="Analysing" /> : <div className="empty">Add equity holdings on the Holdings tab to see findings.</div>) : (
+              !eq ? (pending ? <Loading what="Analysing" shape="table" /> : <Empty icon="search" title="No findings yet" action={<button className="btn" onClick={() => setTab("Holdings")}>Go to holdings</button>}>Add equity holdings on the Holdings tab to see findings.</Empty>) : (
                 <>
-                  <Findings items={eq.findings} />
+                  <div className="appear" key={`f${gen}`}><Findings items={eq.findings} /></div>
                   <p className="muted small" style={{ marginTop: 14 }}>Fixed rules applied to prices, weights and sectors. They cannot see your goals, time horizon, tax position or the companies' fundamentals, and they are not buy or sell advice.</p>
                   <details className="muted small"><summary>Thresholds used</summary><pre style={{ marginTop: 8 }}>{Object.entries(res.rules).map(([k, v]) => `${k}: ${v}`).join("\n")}</pre></details>
                 </>
               )
             )}
-            {tab === "Mix" && (!full ? <div className="empty">No matched holdings.</div> : (
+            {tab === "Mix" && (!full ? (pending && !eq ? <Loading what="Analysing" shape="chart" /> : <Empty icon="chart" title="No matched holdings">Add equity holdings whose symbols are in NSE data to see how the money is spread.</Empty>) : (
               <div className="grid cols-2">
                 <div><h3>Weight by holding (%)</h3><Chart option={weights as any} height={Math.max(180, 26 * eq.table.length + 12)} label="Portfolio weight of each holding" /></div>
                 <div><h3>Weight by sector (%)</h3><Chart option={sectors as any} height={Math.max(180, 26 * eq.sectors.length + 12)} label="Portfolio weight of each sector" />
                   <p className="muted small">Sectors come from NSE's Nifty 500 list; stocks outside it show as "Not in Nifty 500".</p></div>
               </div>
             ))}
-            {tab === "Risk" && (!full ? <div className="empty">No matched holdings.</div> : (
+            {tab === "Risk" && (!full ? (pending && !eq ? <Loading what="Analysing" shape="chart" /> : <Empty icon="chart" title="No matched holdings">Add equity holdings whose symbols are in NSE data to see how the mix would have moved.</Empty>) : (
               <div className="stack">
                 <div><h3>How today's mix would have moved over three years (start = 100)</h3>
                   <Legend items={[{ name: "Today's mix", slot: 1 }, { name: "Nifty 50", slot: 2 }]} />
@@ -174,6 +214,9 @@ export default function Portfolio() {
             ))}
             {tab === "Holdings" && (
               <div className="stack">
+                {holdings.length === 0 ? (
+                  <Empty icon="inbox" title="No holdings on this list">Use "Add holding" below, or drop a file.</Empty>
+                ) : (
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>Symbol</th><th className="r">Quantity</th><th className="r">Average cost</th><th className="r">Close</th><th className="r">Value</th><th className="r">Weight</th><th className="r">Gain on cost</th><th className="r">1y return</th><th>Sector</th><th /></tr></thead>
@@ -187,8 +230,10 @@ export default function Portfolio() {
                             <td className="r"><input aria-label="Quantity" type="number" style={{ width: 100, textAlign: "right" }} value={h.qty} onChange={(e) => setH(i, { qty: toNum(e.target.value) })} /></td>
                             <td className="r"><input aria-label="Average cost" type="number" style={{ width: 110, textAlign: "right" }} value={h.avg_price} onChange={(e) => setH(i, { avg_price: toNum(e.target.value) })} /></td>
                             {missing ? <td colSpan={6} className="down">Not found in NSE data; left out</td> : <>
-                              <td className="r">{a ? num(a.close, 2) : "–"}</td><td className="r">{a ? inr(a.value) : "–"}</td><td className="r">{a ? pct(a.weight) : "–"}</td>
-                              <td className={`r ${signClass(a?.pnl_pct)}`}>{a ? signed(a.pnl_pct, 1, "%") : "–"}</td><td className={`r ${signClass(a?.ret_1y)}`}>{a ? signed(a.ret_1y, 1, "%") : "–"}</td>
+                              <td className="r">{a ? num(a.close, 2) : "–"}</td><td className="r">{a ? inr(a.value) : "–"}</td>
+                              <td className="r">{a ? <span className="r2-weight">{pct(a.weight)}<i style={{ width: `${Math.min(100, Math.max(0, a.weight ?? 0))}%` }} /></span> : "–"}</td>
+                              <td className={`r heat ${signClass(a?.pnl_pct)}`} style={a ? heat(a.pnl_pct, PNL_SCALE) : undefined}>{a ? signed(a.pnl_pct, 1, "%") : "–"}</td>
+                              <td className={`r heat ${signClass(a?.ret_1y)}`} style={a ? heat(a.ret_1y, RET_SCALE) : undefined}>{a ? signed(a.ret_1y, 1, "%") : "–"}</td>
                               <td>{a?.sector ?? "–"}</td></>}
                             <td><button className="btn ghost" aria-label={`Remove ${h.symbol || "row"}`} onClick={() => setHoldings(holdings.filter((_, k) => k !== i))}>Remove</button></td>
                           </tr>
@@ -197,8 +242,11 @@ export default function Portfolio() {
                     </tbody>
                   </table>
                 </div>
+                )}
                 <div className="row"><button className="btn" onClick={() => setHoldings([...holdings, { symbol: "", qty: "", avg_price: "" }])}>Add holding</button>
-                  <span className="muted small">Kept in this browser only. "Days to sell" in the findings assumes you trade 10% of a stock's average daily turnover.</span></div>
+                  <span className="muted small">Kept in this browser only. "Days to sell" in the findings assumes you trade 10% of a stock's average daily turnover.
+                    Weight bars show each holding's share of the whole; gain on cost and 1-year return are shaded up to ±{PNL_SCALE}%.</span></div>
+                {!parsed && dropZone(true)}
               </div>
             )}
             {tab === "What-if" && <WhatIf holdings={cleanH} positions={cleanP} onApply={(h, p2) => { setHoldings(h); setPositions(p2); setTab("Findings"); }} />}
@@ -206,6 +254,9 @@ export default function Portfolio() {
             {tab === "F&O positions" && (
               <div className="stack">
                 <p className="muted">Open futures and options on NSE. Quantity is in shares or units, negative for short. Marked at the latest settlement price.</p>
+                {positions.length === 0 ? (
+                  <Empty icon="inbox" title="No futures or options positions">Use "Add position" below, or import them from Kite.</Empty>
+                ) : (
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>Symbol</th><th>Expiry</th><th>Type</th><th className="r">Strike</th><th className="r">Quantity</th><th className="r">Average price</th><th /></tr></thead>
@@ -224,16 +275,17 @@ export default function Portfolio() {
                     </tbody>
                   </table>
                 </div>
+                )}
                 <div className="row"><button className="btn" onClick={() => setPositions([...positions, { symbol: "", expiry: "", strike: "", type: "CE", qty: "", avg_price: "" }])}>Add position</button></div>
                 {fo?.missing?.length > 0 && <div className="banner warning"><div><b>Not in the latest NSE F&O file, left out:</b> {fo.missing.join("; ")}</div></div>}
                 {fo?.totals && (
                   <>
                     <div className="metrics">
-                      <Metric label="Open P&L" value={inr(fo.totals.pnl)} cls={signClass(fo.totals.pnl)} sub={`settlement of ${fdate(fo.as_of)}`} />
-                      <Metric label="Theta per day" value={inr(fo.totals.theta)} />
-                      <Metric label="Vega per vol point" value={inr(fo.totals.vega)} />
-                      <Metric label="Legs" value={fo.table.length} />
-                      {fo.margin && <Metric label="Exchange SPAN + exposure" value={inr(fo.margin.total)} sub={`SPAN ${inr(fo.margin.span)} · file of ${fdate(fo.margin.file_date)}`} />}
+                      <Metric label="Open P&L" n={fo.totals.pnl} fmt={inrN} cls={signClass(fo.totals.pnl)} sub={`settlement of ${fdate(fo.as_of)}`} />
+                      <Metric label="Theta per day" n={fo.totals.theta} fmt={inrN} />
+                      <Metric label="Vega per vol point" n={fo.totals.vega} fmt={inrN} />
+                      <Metric label="Legs" n={fo.table.length} fmt={int0} />
+                      {fo.margin && <Metric label="Exchange SPAN + exposure" n={fo.margin.total} fmt={inrN} sub={`SPAN ${inr(fo.margin.span)} · file of ${fdate(fo.margin.file_date)}`} />}
                     </div>
                     <DataTable rows={fo.table} cols={[
                       { key: "symbol", label: "Symbol" }, { key: "expiry", label: "Expiry", render: (r: any) => fdate(r.expiry) }, { key: "type", label: "Type" },
@@ -301,7 +353,7 @@ function Stress({ holdings, positions }: { holdings: CleanH[]; positions: CleanP
   }, [key]); // eslint-disable-line
   const chart = useMemo(() => s && signedBarOption(s.scenarios.map((x: any) => `Nifty ${signed(x.move_pct, 0)}%`), s.scenarios.map((x: any) => x.total_change), "Estimated change", inr), [s]);
   if (err) return <ErrorBox error={err} />;
-  if (!s) return <Loading what="Running scenarios" />;
+  if (!s) return <Loading what="Running scenarios" shape="chart" />;
   const hasFo = s.legs.length > 0;
   const moves: number[] = s.moves;
   const col = (m: number) => m.toFixed(1);

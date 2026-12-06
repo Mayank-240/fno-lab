@@ -1,0 +1,37 @@
+/* Research pages: Screener, Stock analysis, Volatility. Accents use the area colour; green/blue/red only for gain and loss. */
+
+/* screener: sparkline cell and its placeholder (same box, so nothing shifts when it arrives) */
+.r1-spark { display: inline-block; width: 84px; height: 22px; vertical-align: middle; }
+.r1-spark.sk { height: 8px; margin: 7px 0; border-radius: 4px; }
+
+/* build-up pill: only the readings that carry a direction get colour; the words stay */
+.r1-pill { display: inline-block; font-size: calc(12px * var(--k)); padding: 1px 8px; border-radius: 999px; border: 1px solid transparent; }
+.r1-pill.up { background: color-mix(in srgb, var(--up-text) 12%, transparent); border-color: color-mix(in srgb, var(--up-text) 35%, transparent); }
+.r1-pill.down { background: color-mix(in srgb, var(--down-text) 12%, transparent); border-color: color-mix(in srgb, var(--down-text) 35%, transparent); }
+
+/* active filters read as "on" */
+.r1-filters label.field.on > span:first-child { color: var(--area-ink); font-weight: 550; }
+.r1-filters label.field.on select, .r1-filters label.field.on input.on { border-color: var(--area); background: var(--area-soft); }
+.r1-filters label.r1-check.on { color: var(--area-ink); font-weight: 550; }
+.r1-filters input[type="checkbox"] { accent-color: var(--area); }
+.r1-filterbar { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-height: 30px; font-size: calc(12.5px * var(--k)); }
+.r1-filterbar .count { color: var(--area-ink); font-weight: 550; }
+.r1-filterbar .count i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--area); margin-right: 6px; vertical-align: 1px; }
+
+/* quick links near a page title */
+.r1-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+a.chip.r1-link { display: inline-flex; align-items: center; gap: 5px; }
+a.chip.r1-link:hover { text-decoration: none; background: color-mix(in srgb, var(--area) 18%, var(--surface)); }
+a.chip.r1-link svg { width: 12px; height: 12px; }
+
+/* signal direction marker (convention only, never a forecast) */
+.r1-dir { display: inline-block; width: 0; height: 0; margin-right: 7px; vertical-align: 1px; }
+.r1-dir.up { border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--gain); }
+.r1-dir.down { border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid var(--loss); }
+.r1-dir.none { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ink-3); vertical-align: 0; }
+.r1-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* option walls: the nearest wall on each side of spot */
+.r1-near { display: inline-block; margin-left: 6px; font-size: calc(11px * var(--k)); font-weight: 600; color: var(--area-ink); background: var(--area-soft);
+           border: 1px solid color-mix(in srgb, var(--area) 45%, transparent); border-radius: 999px; padding: 0 6px; vertical-align: 1px; }
+tr.r1-near-row td:first-child { box-shadow: inset 3px 0 0 var(--area); }

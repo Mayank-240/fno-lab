@@ -168,9 +168,10 @@ def fo_history(symbol: str) -> pd.DataFrame:
         k = ks[np.argmin(np.abs(ks.to_numpy() - spot))]
         F = k + ce[k] - pe[k]
         T = ((e - d).days + 0.26) / 365
-        iv = np.nanmean([bs.implied_vol(np.array([ce[k]]), F, np.array([k]), T, True)[0],
+        both = np.array([bs.implied_vol(np.array([ce[k]]), F, np.array([k]), T, True)[0],
                          bs.implied_vol(np.array([pe[k]]), F, np.array([k]), T, False)[0]])
-        ivs[d] = iv * 100
+        if np.isfinite(both).any():  # neither side solvable on some days: leave the day out, as nanmean's NaN did
+            ivs[d] = float(np.nanmean(both)) * 100
     fut["atm_iv"] = pd.Series(ivs)
     return fut.reset_index()
 
