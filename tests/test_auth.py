@@ -22,6 +22,18 @@ def test_open_when_no_password():
     assert c.get("/api/status").status_code == 200
 
 
+@pytest.mark.parametrize("header", auth.PROXY_HEADERS)
+def test_no_password_refuses_anything_arriving_through_a_proxy(header):
+    c = TestClient(app, follow_redirects=False)
+    for path in ("/", "/api/status", "/api/docs", "/assets/x.js", "/login"):
+        assert c.get(path, headers={header: "1.2.3.4"}).status_code == 403, (header, path)
+
+
+def test_malformed_cookies_are_denied_not_errors(locked):
+    for bad in ("\u0663.abc", "12.\u00e9", "1" * 400 + ".x"):
+        assert not auth.valid_session(bad)
+
+
 def test_short_password_refused():
     with pytest.raises(ValueError):
         auth.set_password("short")

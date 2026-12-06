@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from fnolab import config
 
@@ -27,7 +27,7 @@ SESSION_SECONDS = 7 * 24 * 3600
 MIN_LENGTH = 12
 FREE_ATTEMPTS = 5          # wrong passwords allowed before waits begin
 MAX_WAIT = 15 * 60
-OPEN_PATHS = {"/login", "/logout"}
+PROXY_HEADERS = ("cf-connecting-ip", "cf-ray", "cf-visitor", "cdn-loop", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "via")
 _SCRYPT = dict(n=2**15, r=8, p=1, dklen=32, maxmem=2**27)
 
 _lock = threading.Lock()
@@ -117,9 +117,9 @@ def valid_session(token: str | None) -> bool:
     if d is None or not token or "." not in token:
         return False
     exp, sig = token.split(".", 1)
-    if not exp.isdigit() or int(exp) < time.time():
+    if not (exp.isascii() and exp.isdigit()) or int(exp) < time.time():
         return False
-    return hmac.compare_digest(sig, _sign(d["secret"], int(exp)))
+    return hmac.compare_digest(sig.encode("utf-8", "replace"), _sign(d["secret"], int(exp)).encode())
 
 
 def _https(request: Request) -> bool:
@@ -171,6 +171,10 @@ async def _login(request: Request) -> Response:
 async def middleware(request: Request, call_next):
     """Default deny: with a password set, nothing but the login page is served without a valid session."""
     if not enabled():
+        # No password: local use only. Anything that came through a tunnel or proxy is refused, so removing the
+        # password while a share is running (or starting a tunnel by hand) cannot leave the app open.
+        if any(h in request.headers for h in PROXY_HEADERS):
+            return PlainTextResponse("FnO Lab is not shared: no password is set on the Mac running it.", status_code=403)
         return await call_next(request)
     path = request.url.path
     if path == "/login":

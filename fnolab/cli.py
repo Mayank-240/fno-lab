@@ -90,7 +90,7 @@ def main() -> None:
         from fnolab.api import auth
 
         auth.remove_password()
-        print("Password removed. Do not share the app until a new one is set.")
+        print("Password removed. If a share is running, stop it now (Ctrl+C in its window); it no longer serves anything.")
     elif a.cmd == "share":
         import os
         import shutil
