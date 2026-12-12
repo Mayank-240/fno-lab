@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -22,6 +23,14 @@ from fnolab import config
 BASE = "https://nsearchives.nseindia.com"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"}
 UDIFF_START = date(2024, 1, 1)  # new-format files exist from here; older days use the legacy format
+SINCE = date(2012, 3, 1)  # the index file (benchmark, India VIX) starts in late February 2012; nothing is asked for earlier
+LEGACY_KIND = {"FUTIDX": "IDF", "FUTSTK": "STF", "OPTIDX": "IDO", "OPTSTK": "STO", "FUTIVX": "IDF"}
+# F&O symbol -> today's name of its index in the index file, used to fill the underlying price the legacy file lacks
+FO_INDEX = {"NIFTY": "Nifty 50", "MINIFTY": "Nifty 50", "BANKNIFTY": "Nifty Bank", "FINNIFTY": "Nifty Financial Services",
+            "MIDCPNIFTY": "Nifty Midcap Select", "NIFTYNXT50": "Nifty Next 50", "CNXIT": "Nifty IT", "NIFTYIT": "Nifty IT",
+            "NFTYMCAP50": "Nifty Midcap 50", "NIFTYMID50": "Nifty Midcap 50", "CNXINFRA": "Nifty Infrastructure",
+            "NIFTYINFRA": "Nifty Infrastructure", "CNXPSE": "Nifty PSE", "NIFTYPSE": "Nifty PSE", "NIFTYCPSE": "Nifty CPSE",
+            "INDIAVIX": "India VIX"}
 MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 
 
@@ -31,7 +40,9 @@ def _url(kind: str, d: date) -> str:
             return f"{BASE}/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
         return f"{BASE}/content/historical/EQUITIES/{d.year}/{MON[d.month-1]}/cm{d:%d}{MON[d.month-1]}{d.year}bhav.csv.zip"
     if kind == "fo":
-        return f"{BASE}/content/fo/BhavCopy_NSE_FO_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
+        if d >= UDIFF_START:
+            return f"{BASE}/content/fo/BhavCopy_NSE_FO_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
+        return f"{BASE}/content/historical/DERIVATIVES/{d.year}/{MON[d.month-1]}/fo{d:%d}{MON[d.month-1]}{d.year}bhav.csv.zip"
     if kind == "idx":
         return f"{BASE}/content/indices/ind_close_all_{d:%d%m%Y}.csv"
     raise ValueError(kind)
@@ -102,8 +113,19 @@ def _read_zip_csv(p: Path) -> pd.DataFrame:
         return pd.read_csv(io.BytesIO(z.read(z.namelist()[0])), low_memory=False)
 
 
+def _same_day(stamp, d: date, fmt: str, what: str) -> None:
+    """The archive sometimes serves another day's file under a day's name: refuse it rather than misdate it."""
+    got = pd.to_datetime(str(stamp).strip(), format=fmt, errors="coerce")
+    if pd.isna(got):  # a few files write the year with two digits (13-Jul-20)
+        got = pd.to_datetime(str(stamp).strip(), format=fmt.replace("%Y", "%y"), errors="coerce")
+    if pd.isna(got) or got.date() != d:
+        raise ValueError(f"{what} file is dated {stamp!r}, not {d}")
+
+
 def _parse_cm(p: Path, d: date) -> pd.DataFrame:
     df = _read_zip_csv(p)
+    if "TckrSymb" not in df.columns and "TIMESTAMP" in df.columns and len(df):
+        _same_day(df["TIMESTAMP"].iloc[0], d, "%d-%b-%Y", "stock")
     if "TckrSymb" in df.columns:
         out = pd.DataFrame({
             "symbol": df["TckrSymb"], "series": df["SctySrs"], "o": df["OpnPric"], "h": df["HghPric"],
@@ -121,15 +143,47 @@ def _parse_cm(p: Path, d: date) -> pd.DataFrame:
     return out
 
 
+def _parse_fo_legacy(df: pd.DataFrame, d: date) -> pd.DataFrame:
+    """The pre-2024 file. Checked against the new format on a day that has both (2024-06-11): prices, open interest
+    and its change are identical, CONTRACTS equals the new file's traded volume, and VAL_INLAKH x 100,000 equals its
+    turnover. It has no lot size (left empty) and no underlying price (filled in `compact` from the cash and index files)."""
+    df.columns = [c.strip() for c in df.columns]
+    if len(df):
+        _same_day(df["TIMESTAMP"].iloc[0], d, "%d-%b-%Y", "F&O")
+    text = {c: df[c].astype(str).str.strip() for c in ("INSTRUMENT", "SYMBOL", "EXPIRY_DT", "OPTION_TYP")}
+    kind = text["INSTRUMENT"].map(LEGACY_KIND)
+    expiry = pd.to_datetime(text["EXPIRY_DT"], format="%d-%b-%Y", errors="coerce")
+    if expiry.isna().any():  # a few files write the year with two digits (31-May-12)
+        expiry = expiry.fillna(pd.to_datetime(text["EXPIRY_DT"], format="%d-%b-%y", errors="coerce"))
+    if expiry[kind.notna()].isna().any():  # footnote rows and other instruments are dropped below
+        raise ValueError("unreadable expiry dates")
+    fut = kind.isin(["IDF", "STF"])
+    out = pd.DataFrame({
+        "d": pd.Timestamp(d), "kind": kind, "symbol": text["SYMBOL"],
+        "expiry": expiry,
+        "strike": _num(df["STRIKE_PR"]).where(~fut), "cp": text["OPTION_TYP"].where(text["OPTION_TYP"].isin(["CE", "PE"])),
+        "o": _num(df["OPEN"]), "h": _num(df["HIGH"]), "l": _num(df["LOW"]), "c": _num(df["CLOSE"]),
+        "settle": _num(df["SETTLE_PR"]), "underlying": np.nan, "oi": _num(df["OPEN_INT"]), "chg_oi": _num(df["CHG_IN_OI"]), "volume": _num(df["CONTRACTS"]),
+        "turnover": _num(df["VAL_INLAKH"]) * 1e5, "lot": pd.array([pd.NA] * len(df), dtype="Int64"),
+    })
+    # American-style stock options of the time are listed as CA/PA: keep them as calls and puts
+    amer = text["OPTION_TYP"].map({"CA": "CE", "PA": "PE"})
+    out["cp"] = out["cp"].fillna(amer)
+    out = out[out["kind"].notna()].reset_index(drop=True)
+    return out.astype({"oi": "int64", "chg_oi": "int64", "volume": "int64"})
+
+
 def _parse_fo(p: Path, d: date) -> pd.DataFrame:
     df = _read_zip_csv(p)
+    if "TckrSymb" not in df.columns:
+        return _parse_fo_legacy(df, d)
     out = pd.DataFrame({
         "d": pd.Timestamp(d), "kind": df["FinInstrmTp"], "symbol": df["TckrSymb"],
         "expiry": pd.to_datetime(df["XpryDt"]), "strike": df["StrkPric"], "cp": df["OptnTp"],
         "o": df["OpnPric"], "h": df["HghPric"], "l": df["LwPric"], "c": df["ClsPric"],
         "settle": df["SttlmPric"], "underlying": df["UndrlygPric"], "oi": df["OpnIntrst"],
         "chg_oi": df["ChngInOpnIntrst"], "volume": df["TtlTradgVol"], "turnover": df["TtlTrfVal"],
-        "lot": df["NewBrdLotQty"],
+        "lot": df["NewBrdLotQty"].astype("Int64"),
     })
     return out
 
@@ -138,10 +192,35 @@ def _num(s: pd.Series) -> pd.Series:
     return pd.to_numeric(s, errors="coerce")
 
 
+_NIFTY_X = ("Auto", "Bank", "Commodities", "Energy", "FMCG", "IT", "Infrastructure", "MNC", "Media", "Metal", "PSE",
+            "PSU Bank", "Pharma", "Realty", "100", "200", "500")
+INDEX_ALIASES: dict[str, str] = {
+    **{f"CNX {x}": f"Nifty {x}" for x in _NIFTY_X},
+    "S&P CNX Nifty": "Nifty 50", "CNX Nifty": "Nifty 50", "S&P CNX 500": "Nifty 500",
+    "CNX Nifty Junior": "Nifty Next 50", "CNX Finance": "Nifty Financial Services",
+    "CNX Service Sector": "Nifty Services Sector", "CNX Consumption": "Nifty India Consumption",
+    "CNX Dividend Opportunities": "Nifty Dividend Opportunities 50", "NIFTY Midcap 50": "Nifty Midcap 50",
+    "CNX Midcap": "NIFTY Midcap 100", "Nifty Midcap 100": "NIFTY Midcap 100", "Nifty Free Float Midcap 100": "NIFTY Midcap 100",
+    "CNX Smallcap": "NIFTY Smallcap 100", "Nifty Smallcap 100": "NIFTY Smallcap 100",
+    "Nifty Free Float Smallcap 100": "NIFTY Smallcap 100",
+    "CPSE": "Nifty CPSE", "CNX Alpha Index": "Nifty Alpha 50", "CNX High Beta": "Nifty High Beta 50",
+    "CNX Low Volatility": "Nifty Low Volatility 50", "NV 20": "Nifty50 Value 20",
+}
+
+
+def index_name(name: str) -> str:
+    """Today's name for an index. NSE renamed its indices twice ("S&P CNX Nifty" -> "CNX Nifty" -> "Nifty 50");
+    without this an index's history would stop at each rename."""
+    n = " ".join(str(name).split())
+    return INDEX_ALIASES.get(n, n)
+
+
 def _parse_idx(p: Path, d: date) -> pd.DataFrame:
     df = pd.read_csv(p)
+    if len(df):
+        _same_day(str(df["Index Date"].iloc[0]).replace("/", "-"), d, "%d-%m-%Y", "index")  # 22-07-2014 or 22/07/2014
     return pd.DataFrame({
-        "d": pd.Timestamp(d), "index": df["Index Name"].str.strip(),
+        "d": pd.Timestamp(d), "index": df["Index Name"].map(index_name),
         "o": _num(df["Open Index Value"]), "h": _num(df["High Index Value"]),
         "l": _num(df["Low Index Value"]), "c": _num(df["Closing Index Value"]),
         "pe": _num(df["P/E"]), "pb": _num(df["P/B"]), "dy": _num(df["Div Yield"]),
@@ -171,8 +250,34 @@ def compact(kind: str, log=print) -> None:
         if not frames:
             continue
         df = pd.concat(frames, ignore_index=True).sort_values(_SORT[kind])
+        if kind == "idx":  # two old names of one index can share a day
+            df = df.drop_duplicates(["index", "d"])
+        if kind == "fo" and df["underlying"].isna().any():
+            df = _fill_underlying(df, ydir.name)
         df.to_parquet(out, index=False, compression="zstd")
         log(f"{kind} {ydir.name}: {len(frames)} days, {len(df):,} rows" + (f"; UNREADABLE: {bad}" if bad else ""))
+
+
+def _fill_underlying(df: pd.DataFrame, year: str) -> pd.DataFrame:
+    """Legacy F&O rows carry no underlying price: use the stock's cash close (EQ series) or the index close of the
+    same day, which is what the new file's own column holds (checked on 2024-06-11: equal for every index, within
+    about a rupee for stocks). Symbols with neither (foreign indices) stay empty."""
+    cm, idx = config.EOD_DIR / "cm" / f"{year}.parquet", config.EOD_DIR / "idx" / f"{year}.parquet"
+    px = []
+    if cm.exists():
+        c = pd.read_parquet(cm, columns=["d", "symbol", "series", "c"])
+        px.append(c[c["series"] == "EQ"][["d", "symbol", "c"]])
+    if idx.exists():
+        i = pd.read_parquet(idx, columns=["d", "index", "c"])
+        for sym, name in FO_INDEX.items():
+            px.append(i[i["index"] == name][["d", "c"]].assign(symbol=sym))
+    if not px:
+        return df
+    px = pd.concat(px, ignore_index=True).dropna(subset=["c"]).drop_duplicates(["d", "symbol"]).rename(columns={"c": "_px"})
+    px["d"] = px["d"].astype(df["d"].dtype)
+    df = df.merge(px, on=["d", "symbol"], how="left")
+    df["underlying"] = df["underlying"].fillna(df.pop("_px"))
+    return df
 
 
 def fetch_sector_list(log=print) -> None:
@@ -188,8 +293,8 @@ def fetch_sector_list(log=print) -> None:
 
 
 def ingest(since: str | None = None, fo_since: str | None = None, log=print) -> None:
-    since_d = date.fromisoformat(since) if since else date(2021, 1, 1)
-    fo_d = max(date.fromisoformat(fo_since) if fo_since else UDIFF_START, UDIFF_START)
+    since_d = date.fromisoformat(since) if since else SINCE
+    fo_d = date.fromisoformat(fo_since) if fo_since else SINCE
     fetch_sector_list(log)
     for kind, start in (("idx", since_d), ("cm", since_d), ("fo", fo_d)):
         download(kind, start, log=log)

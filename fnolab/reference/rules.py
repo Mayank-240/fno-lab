@@ -57,7 +57,7 @@ def _bhav_lots(name: str) -> dict:
     files = sorted((config.EOD_DIR / "fo").glob("*.parquet"))
     rows = duckdb.connect().execute(
         f"""SELECT expiry::DATE, lot, min(d)::DATE FROM read_parquet('{config.EOD_DIR}/fo/*.parquet')
-            WHERE symbol = ? AND kind IN ('IDO','IDF') GROUP BY 1, 2 ORDER BY 1, 3""",
+            WHERE symbol = ? AND kind IN ('IDO','IDF') AND lot IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 3""",
         [name],
     ).fetchall() if files else []
     bse = config.EOD_DIR / "bse_lots.parquet"  # SENSEX: lot sizes sampled from BSE's derivatives bhavcopy
@@ -119,7 +119,7 @@ def _vix() -> tuple[list, list]:
 
 
 def vix_prev_close(d: date) -> float:
-    """India VIX close of the last session BEFORE d (daily data only; NaN before 2021)."""
+    """India VIX close of the last session BEFORE d (daily data only; NaN before May 2014)."""
     days, vals = _vix()
     i = bisect_right(days, d - __import__("datetime").timedelta(days=1)) - 1
     return vals[i] if i >= 0 and (d - days[i]).days <= 7 else float("nan")
@@ -157,6 +157,6 @@ def final_settlement(name: str, d: date) -> float | None:
     Checked against NSE's F&O file: on all 224 NIFTY and BANKNIFTY expiry days from 2024 the
     settlement price of every expiring option equals the index's official closing value
     (itself an average of the last half hour), which is what this returns. None when the
-    daily index file has no row: before 2021, SENSEX and MCX.
+    daily index file has no row: before March 2012, SENSEX and MCX.
     """
     return _index_closes(name).get(d)

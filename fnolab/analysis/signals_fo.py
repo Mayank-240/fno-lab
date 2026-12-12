@@ -1,6 +1,6 @@
 """Futures-and-options signals: build-up patterns, put/call ratio, implied volatility, open-interest surges.
 
-All read the F&O columns of `signals.frame()` (NaN before the F&O history starts in January 2024, or when the stock
+All read the F&O columns of `signals.frame()` (NaN before the F&O history starts in March 2012, or when the stock
 is not in F&O), so every signal is NaN wherever an input it needs is missing. Definitions shared with
 `stock.fo_summary` (build-up, IV percentile) are computed the same way here.
 """

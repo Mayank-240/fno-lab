@@ -223,7 +223,7 @@ export default function Screener() {
           </div>
           <p className="muted small">
             Returns are price only, adjusted for splits and bonuses inferred from price gaps. Volatility and beta use one year of daily returns.
-            F&O columns come from NSE's daily file (settlement prices, from 2024): IV percentile is the share of the past year's days with lower
+            F&O columns come from NSE's daily file (settlement prices): IV percentile is the share of the past year's days with lower
             at-the-money implied volatility. Sector is known only for Nifty 500 companies. Return shading is stronger the larger the figure: full at ±15% for 1 month, ±25% for 3 months, ±40% for 6 months, ±60% for 1 year and −50% from the 52-week high. The 60-day line is the adjusted close, drawn in the gain colour when it ended above where it started and the loss colour when below. This is a filter, not a recommendation.
           </p>
         </div>

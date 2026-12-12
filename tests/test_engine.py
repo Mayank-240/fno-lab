@@ -65,8 +65,8 @@ def test_expiry_settles_at_the_exchange_closing_value():
 
 
 @needs_data
-def test_expiry_falls_back_to_last_print_and_says_so():
-    # 2019 is before the daily index file starts
+def test_expiry_falls_back_to_last_print_and_says_so(monkeypatch):
+    monkeypatch.setattr(rules, "final_settlement", lambda name, d: None)   # as on a day the index file has no row
     spec = _straddle("2019-06-27", "2019-06-27", costs=False, slippage_pct=0)
     spec["exit"] = {"hold": "expiry", "time": "15:15", "dte": 0}
     for leg in spec["legs"]:

@@ -108,6 +108,8 @@ def levels(symbol: str, on=None) -> dict | None:
         return None
     e = sorted(g["expiry"].unique())[0]
     g = g[g["expiry"] == e]
+    if g["underlying"].isna().all() or g["lot"].isna().all():  # the pre-2024 daily file has no lot size
+        return None
     spot = float(g["underlying"].dropna().iloc[0])
     lot = int(g["lot"].dropna().iloc[0])
     out = compute(g[["strike", "cp", "oi", "chg_oi", "volume"]], spot, lot)

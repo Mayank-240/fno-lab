@@ -152,27 +152,27 @@ def fo_history(symbol: str) -> pd.DataFrame:
     fut = fut.set_index("d")
     fut["put_oi"], fut["call_oi"] = pcr.get("PE"), pcr.get("CE")
     fut["pcr"] = fut["put_oi"] / fut["call_oi"]
-    # ATM IV on the nearest expiry with at least 5 days left
-    ivs = {}
-    for d, g in opt.groupby("d"):
-        exps = sorted(e for e in g["expiry"].unique() if (e - d).days >= 5)
-        if not exps or d not in fut.index:
-            continue
-        e = exps[0]
-        c = g[(g["expiry"] == e)]
-        ce, pe = c[c["cp"] == "CE"].set_index("strike")["settle"], c[c["cp"] == "PE"].set_index("strike")["settle"]
-        ks = ce.index.intersection(pe.index)
-        if not len(ks):
-            continue
-        spot = fut.at[d, "spot"]
-        k = ks[np.argmin(np.abs(ks.to_numpy() - spot))]
-        F = k + ce[k] - pe[k]
-        T = ((e - d).days + 0.26) / 365
-        both = np.array([bs.implied_vol(np.array([ce[k]]), F, np.array([k]), T, True)[0],
-                         bs.implied_vol(np.array([pe[k]]), F, np.array([k]), T, False)[0]])
-        if np.isfinite(both).any():  # neither side solvable on some days: leave the day out, as nanmean's NaN did
-            ivs[d] = float(np.nanmean(both)) * 100
-    fut["atm_iv"] = pd.Series(ivs)
+    # ATM IV on the nearest expiry with at least 5 days left: one strike a day, solved for all days at once
+    near = opt[(opt["expiry"] - opt["d"]).dt.days >= 5]
+    near = near[near["expiry"] == near.groupby("d")["expiry"].transform("min")]
+    ce = near[near["cp"] == "CE"].drop_duplicates(["d", "strike"])[["d", "expiry", "strike", "settle"]]
+    pe = near[near["cp"] == "PE"].drop_duplicates(["d", "strike"])[["d", "strike", "settle"]]
+    m = ce.merge(pe, on=["d", "strike"], suffixes=("_c", "_p"))
+    m["spot"] = m["d"].map(fut["spot"])
+    m = m[np.isfinite(m["spot"])]  # no underlying price that day (the index file has no row): leave IV unknown
+    ivs = pd.Series(dtype=float)
+    if len(m):
+        m["dist"] = (m["strike"] - m["spot"]).abs()
+        m = m.sort_values(["d", "dist", "strike"]).drop_duplicates("d")  # nearest strike; the lower one on a tie
+        K = m["strike"].to_numpy(float)
+        F = K + m["settle_c"].to_numpy(float) - m["settle_p"].to_numpy(float)
+        T = ((m["expiry"] - m["d"]).dt.days.to_numpy(float) + 0.26) / 365
+        both = np.vstack([bs.implied_vol(m["settle_c"].to_numpy(float), F, K, T, True),
+                          bs.implied_vol(m["settle_p"].to_numpy(float), F, K, T, False)])
+        ok = np.isfinite(both).any(axis=0)  # neither side solvable on some days: leave the day out
+        with np.errstate(invalid="ignore"):
+            ivs = pd.Series(np.nanmean(both[:, ok], axis=0) * 100, index=m["d"].to_numpy()[ok]) if ok.any() else ivs
+    fut["atm_iv"] = ivs
     return fut.reset_index()
 
 
@@ -203,7 +203,7 @@ def option_chain(symbol: str, on=None) -> tuple[pd.DataFrame, dict]:
         "Put volume": pe.loc[ks, "volume"].to_numpy(), "Put OI": pe.loc[ks, "oi"].to_numpy(),
     })
     info = {"date": pd.Timestamp(on), "expiry": pd.Timestamp(e), "spot": spot, "forward": F,
-            "lot": int(g["lot"].iloc[0]), "T": T}
+            "lot": None if pd.isna(g["lot"].iloc[0]) else int(g["lot"].iloc[0]), "T": T}  # no lot size before 2024
     return out, info
 
 

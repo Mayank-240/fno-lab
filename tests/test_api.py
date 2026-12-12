@@ -1,12 +1,14 @@
 """API contract tests against the real data on disk."""
 import json
 import time
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
 from fnolab import config
 from fnolab.api.app import app
+from fnolab.data import minute
 
 
 
@@ -109,7 +111,7 @@ def test_stock_endpoints():
     lst = _strict(c.get("/api/stocks"))
     assert any(x["symbol"] == "RELIANCE" and x["fo"] for x in lst)
     s = _strict(c.get("/api/stocks/reliance"))
-    assert s["series"][-1]["close"] and s["observations"] and s["actions"][0]["date"] == "2024-10-28"
+    assert s["series"][-1]["close"] and s["observations"] and any(a["date"] == "2024-10-28" for a in s["actions"])   # the 1:1 bonus
     assert s["series"][0]["dma200"] is None  # NaN became null
     f = _strict(c.get("/api/stocks/RELIANCE/fo"))
     assert f["summary"]["lot"] == 500 and f["chain"] and f["history"]
@@ -188,7 +190,9 @@ def test_drilldown_notes_portfolio_forward(tmp_path, monkeypatch):
     fid = c.post("/api/forward", json={"result_id": ids[0], "started": "2026-10-01"}).json()["id"]
     f = _strict(c.get(f"/api/forward/{fid}"))
     assert f["baseline"]["sessions"] + f["forward"]["sessions"] == r["summary"]["days_in_test"] and f["forward"]["sessions"] > 5
-    assert f["behind"] is False and f["equity"] and f["findings"]
+    # "behind" means the archive has sessions after the run's last day (the run ends 2026-10-21)
+    archive_ahead = minute.trading_days(_spec()["underlying"])[-1] > date(2026, 10, 21)
+    assert f["behind"] is archive_ahead and f["equity"] and f["findings"]
     assert _wait(c.post(f"/api/forward/{fid}/update").json()["job_id"])["status"] == "done"
     assert [x["id"] for x in c.get("/api/forward").json()] == [fid]
     assert c.delete(f"/api/forward/{fid}").status_code == 200

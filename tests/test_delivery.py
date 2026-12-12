@@ -118,7 +118,7 @@ def test_history_without_any_data_is_empty(store):
 
 
 def test_ingest_stores_by_year_skips_known_gaps_and_does_not_refetch(store, monkeypatch):
-    calls = []
+    calls, mto_calls = [], []
 
     class Resp:
         def __init__(self, code, content=b""):
@@ -129,6 +129,9 @@ def test_ingest_stores_by_year_skips_known_gaps_and_does_not_refetch(store, monk
         def __exit__(self, *a): return False
 
         def get(self, url, **kw):
+            if url == "https://nsearchives.nseindia.com/archives/equities/mto/MTO_02012026.DAT":
+                mto_calls.append(url)   # a day with no full file is checked once against the older MTO file
+                return Resp(404)
             calls.append(url)
             assert url.startswith("https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_")
             ddmmyyyy = re.search(r"_(\d{8})\.csv$", url).group(1)
@@ -142,6 +145,7 @@ def test_ingest_stores_by_year_skips_known_gaps_and_does_not_refetch(store, monk
     days = [date(2025, 12, 31), date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 5), date(2026, 3, 2)]
     c = delivery.ingest(log=lambda m: None, days=days)
     assert c["new"] == 4 and c["none"] == 1 and len(calls) == 5
+    assert len(mto_calls) == 1
     assert sorted(p.name for p in (store / "out").glob("*.parquet")) == ["2025.parquet", "2026.parquet"]
     assert len(pd.read_parquet(store / "out" / "2026.parquet")) == 3 * 4
     h = delivery.history("RELIANCE")
@@ -248,3 +252,33 @@ def test_low_delivery_rally():
     assert s.iloc[98] == 1.0 and s.iloc[99] == 1.0            # up 10.8% and 12% on lower delivery
     g = fr(n=100, c=c, pct=50.0)                              # same rally, delivery unchanged
     assert run("low_delivery_rally", g).iloc[99] == 0.0
+
+
+def test_days_before_the_full_file_existed_come_from_the_mto_file(store, monkeypatch):
+    calls = []
+    mto = ("Security Wise Delivery Position - Compulsory Rolling Settlement\n10,MTO,10072012,1,1\n"
+           "Trade Date <10-JUL-2012>,Settlement Type <N>\nRecord Type,Sr No,Name of Security,Quantity Traded,x,y\n"
+           "20,1,RELIANCE,EQ,1000,400,40.00\n20,2,TCS,EQ,500,250,50.00\n")
+
+    class Resp:
+        def __init__(self, code, content=b""):
+            self.status_code, self.content = code, content
+
+    class Sess:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, **kw):
+            calls.append(url)
+            assert "/archives/equities/mto/MTO_" in url   # the full file is never asked for this early
+            return Resp(200, mto.encode()) if url.endswith("MTO_10072012.DAT") else Resp(404)
+
+    monkeypatch.setattr(delivery.requests, "Session", Sess)
+    monkeypatch.setattr(delivery.time, "sleep", lambda s: None)
+    c = delivery.ingest(log=lambda m: None, days=[date(2012, 7, 10), date(2012, 7, 11)])
+    assert c["new"] == 1 and c["none"] == 1 and len(calls) == 2
+    h = delivery.history("RELIANCE")
+    assert len(h) == 1 and h["deliv_pct"].iloc[0] == 40.0
+    calls.clear()
+    delivery.ingest(log=lambda m: None, days=[date(2012, 7, 10), date(2012, 7, 11)])
+    assert all("10072012" not in u for u in calls)   # the held day is not asked for again

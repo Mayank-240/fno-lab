@@ -37,7 +37,8 @@ from fnolab import config
 from fnolab.data.eod import UA
 
 BASE = "https://nsearchives.nseindia.com/products/content"
-SINCE = date(2021, 1, 1)
+SINCE = date(2012, 3, 1)
+FULL_START = date(2019, 10, 1)  # the full bhavcopy exists from about here; earlier days come from the MTO file
 SERIES = ("EQ", "BE")
 COLUMNS = ["d", "symbol", "series", "traded_qty", "deliv_qty", "deliv_pct"]
 
@@ -92,8 +93,9 @@ def parse_mto(text: str, d: date) -> pd.DataFrame:
     """The older per-day delivery file (MTO_DDMMYYYY.DAT), same output as `parse`. Used only for the few days
     whose full bhavcopy is wrong on the archive. It has no BE rows (no delivery figure is given for BE)."""
     lines = text.splitlines()
-    m = next((ln for ln in lines[:5] if ln.startswith("Trade Date <")), "")
-    if pd.to_datetime(m[12:23], format="%d-%b-%Y", errors="coerce") != pd.Timestamp(d):
+    m = next((ln for ln in lines[:5] if "rade Date <" in ln), "")  # a few files drop the first letter
+    stamp = m.split("rade Date <", 1)[-1][:11]
+    if pd.to_datetime(stamp, format="%d-%b-%Y", errors="coerce") != pd.Timestamp(d):
         raise ValueError(f"MTO file header {m!r} does not match {d}")
     rows = [ln.split(",") for ln in lines if ln.startswith("20,")]
     df = pd.DataFrame([r[2:7] for r in rows if len(r) >= 7], columns=["symbol", "series", "t", "q", "p"])
@@ -134,10 +136,31 @@ def _save(p: Path, content: bytes) -> None:
     tmp.rename(p)
 
 
+def _fetch_mto(d: date, session: requests.Session) -> str:
+    """One try at the older MTO file: "new", "none" (the archive has no file for the day) or "error"."""
+    try:
+        m = session.get(mto_url(d), headers=UA, timeout=30)
+    except requests.RequestException:
+        return "error"
+    time.sleep(0.3)
+    if m.status_code == 404:
+        return "none"
+    if m.status_code == 200 and _right_day(m.content, d, parse_mto):
+        _save(_mto_raw(d), m.content)
+        return "new"
+    return "error"
+
+
 def _fetch(d: date, session: requests.Session) -> tuple[date, str]:
     if _raw(d).exists() or _mto_raw(d).exists():
         return d, "have"
     for attempt in range(3):
+        if d < FULL_START:  # before the full bhavcopy existed: the MTO file is the only source
+            st = _fetch_mto(d, session)
+            if st != "error":
+                return d, st
+            time.sleep(5 * (attempt + 1))
+            continue
         try:
             r = session.get(url(d), headers=UA, timeout=30)
         except requests.RequestException:
@@ -145,21 +168,17 @@ def _fetch(d: date, session: requests.Session) -> tuple[date, str]:
             continue
         if r.status_code == 404:
             time.sleep(0.3)
-            return d, "none"
-        if r.status_code == 200 and _looks_right(r.content) and _right_day(r.content, d, parse):
+            st = _fetch_mto(d, session)  # the full file is missing for the odd day; the MTO file may still exist
+            if st != "error":
+                return d, st
+        elif r.status_code == 200 and _looks_right(r.content) and _right_day(r.content, d, parse):
             _save(_raw(d), r.content)
             time.sleep(0.3)
             return d, "new"
-        if r.status_code == 200 and len(r.content) > 500:
+        elif r.status_code == 200 and len(r.content) > 500:
             # the archive answered with something else (another day's file, a spreadsheet): try the MTO file once
             time.sleep(0.3)
-            try:
-                m = session.get(mto_url(d), headers=UA, timeout=30)
-            except requests.RequestException:
-                m = None
-            if m is not None and m.status_code == 200 and _right_day(m.content, d, parse_mto):
-                _save(_mto_raw(d), m.content)
-                time.sleep(0.3)
+            if _fetch_mto(d, session) == "new":
                 return d, "new"
         time.sleep(5 * (attempt + 1))  # throttled, a block page or a transient error: back off and retry
     return d, "error"
@@ -190,7 +209,7 @@ def compact(log=print) -> None:
 
 
 def ingest(start: date | str | None = None, log=print, days: list[date] | None = None) -> dict:
-    """Download every missing trading day from `start` (default 2021-01-01) to the latest cash-market day, then compact.
+    """Download every missing trading day from `start` (default 2012-03-01) to the latest cash-market day, then compact.
 
     Resumable: files already held are skipped; days that 404 (and are more than 5 days old) are remembered in
     no_file.json and not asked for again. Errors are not remembered, so they are retried next time.
@@ -201,7 +220,7 @@ def ingest(start: date | str | None = None, log=print, days: list[date] | None =
     nf = raw_dir() / "no_file.json"
     none = set(json.loads(nf.read_text())) if nf.exists() else set()
     latest = days[-1] if days else date.today()
-    todo = [d for d in days if d >= start_d and str(d) not in none and not _raw(d).exists()]
+    todo = [d for d in days if d >= start_d and str(d) not in none and not _raw(d).exists() and not _mto_raw(d).exists()]
     counts = {"new": 0, "none": 0, "error": 0, "have": 0}
     errors = []
     with requests.Session() as s, ThreadPoolExecutor(2) as ex:
@@ -243,7 +262,7 @@ def history(symbol: str) -> pd.DataFrame:
 
 
 def coverage() -> dict:
-    """First and last day held, days held, and trading days (cash-market calendar, from 2021-01-01) with no data."""
+    """First and last day held, days held, and trading days (cash-market calendar, from SINCE) with no data."""
     t = _table()
     cal = [d for d in sessions() if d >= SINCE]
     held = []

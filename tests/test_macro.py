@@ -76,7 +76,8 @@ def test_quarterly_release_lag():
 @pytest.mark.parametrize("timing,frequency", [("us_prev_day", "daily"), ("asia_same_day", "daily"), ("fx_reference", "daily"),
                                               ("india_same_day", "daily"), ("us_late_release", "daily"),
                                               ("weekly_release", "daily"), ("monthly_release", "monthly"),
-                                              ("quarterly_release", "quarterly")])
+                                              ("quarterly_release", "quarterly"), ("india_next_day", "daily"),
+                                              ("monthly_release_late", "monthly")])
 def test_dropping_later_observations_changes_nothing_already_seen(timing, frequency):
     """If a session could see a value, it must have been dated on or before that session."""
     days = pd.bdate_range("2023-01-02", "2024-12-31")
@@ -112,11 +113,11 @@ def test_aligned_derived_change_follows_its_parent(monkeypatch):
 
 def test_columns_are_well_formed():
     classes = {"asia_same_day", "india_same_day", "fx_reference", "us_prev_day", "us_late_release", "weekly_release",
-               "monthly_release", "quarterly_release"}
+               "monthly_release", "quarterly_release", "india_next_day", "monthly_release_late"}
     for key, c in macro.COLUMNS.items():
         assert c["timing"] in classes and c["frequency"] in ("daily", "monthly", "quarterly"), key
         assert c["label"] and c["unit"] and c["source"] and c["note"], key
-        assert bool(c["fred"]) + bool(c["local"]) + bool(c["parent"]) == 1, key
+        assert bool(c["fred"]) + bool(c["bis"]) + bool(c["oecd"]) + bool(c["local"]) + bool(c["parent"]) == 1, key
         if c["parent"]:
             assert macro.COLUMNS[c["parent"]]["timing"] == c["timing"], key
 
@@ -189,6 +190,13 @@ CASES = [
     ("india_vix_jump", dict(india_vix_chg=[16, 14, nan]), dict(pct=15), [True, False, None]),
     ("india_callrate_up", dict(in_callrate_chg=[0.2, 0.1, -0.2, nan]), dict(bp=15), [True, False, False, None]),
     ("india_callrate_down", dict(in_callrate_chg=[0.2, 0.1, -0.2, nan]), dict(bp=15), [False, False, True, None]),
+    ("india_repo_hike", dict(in_repo=[6.0, 6.0, 6.25, 6.25, 6.0, nan]), dict(days=1), [None, False, True, False, False, None]),
+    ("india_repo_cut", dict(in_repo=[6.0, 6.0, 6.25, 6.25, 6.0, nan]), dict(days=2), [None, None, False, False, True, None]),
+    ("india_cpi_rose", dict(in_cpi_chg=[0.3, 0.2, 0.0, -0.4, nan]), dict(bp=25), [True, False, False, False, None]),
+    ("india_cpi_fell", dict(in_cpi_chg=[0.3, 0.2, 0.0, -0.4, nan]), dict(bp=25), [False, False, False, True, None]),
+    ("india_cpi_above", dict(in_cpi=[5.9, 6.0, 6.2, nan]), dict(level=6), [False, False, True, None]),
+    ("india_iip_slow", dict(in_iip_yoy=[1.5, 2.0, 7.0, nan]), dict(level=2), [True, False, False, None]),
+    ("india_iip_strong", dict(in_iip_yoy=[1.5, 6.0, 7.0, nan]), dict(level=6), [False, False, True, None]),
 ]
 
 

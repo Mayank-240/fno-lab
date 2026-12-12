@@ -210,6 +210,9 @@ def run(spec: dict, progress=None) -> dict:
                 if not picks:
                     warn("entry skipped: a leg had no listed contract or price")
                     continue
+                if any(pd.isna(q["lot"]) for *_, q in picks):
+                    warn("entry skipped: the exchange's daily file gives no lot size before 2024")
+                    continue
                 group += 1
                 for k, leg, e_leg, strike, q in picks:
                     sgn = 1 if leg["side"].upper() == "BUY" else -1

@@ -28,10 +28,11 @@ from fnolab import config
 BASE = "https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"}
 EQUITY_SERIES = {"EQ", "BE", "BZ"}
-EVERY = 3  # fetch every third session
+EVERY = 1  # every session: older files look only a few days ahead, so sampling missed actions
 
-_BONUS = re.compile(r"BONUS\D{0,4}(\d+)\s*:\s*(\d+)")  # "BONUS 1:1", "BONUS- 1:2"
-_SPLIT = re.compile(r"(?:FV\s*SPL(?:I)?T|FACE VALUE SPLIT|SUB-?DIVISION|CONSOLIDATION)\D*?(?:RS|RE)\.?\s*([\d.]+)\s*(?:/-)?\s*TO\s*(?:RS|RE)\.?\s*([\d.]+)")
+_BONUS = re.compile(r"\bBON(?:US)?\b\D{0,4}(\d+)\s*:\s*(\d+)")  # "BONUS 1:1", "BONUS- 1:2", "BON 1:1"
+# "FV SPLIT RS.10/- TO RS.2/-", "FV SPLT RS10TORE1", "FVS RS.5TORE.1", "FV SPL 10 TO 2", "SPLIT RS10 TO 2"
+_SPLIT = re.compile(r"(?:FV\s*SPL(?:I)?T?|FVS|FACE VALUE SPLIT|SUB-?DIVISION|CONSOLIDATION|\bSPLIT)\D*?(?:(?:RS|RE)\.?\s*)?(\d+(?:\.\d+)?)\s*(?:/-)?\s*(?:PER SH(?:ARE)?\s*)?TO\s*(?:(?:RS|RE)\.?\s*)?(\d+(?:\.\d+)?)")
 _AMOUNT = re.compile(r"(?:RS|RE)\.?\s*([\d]+(?:\.\d+)?)")
 
 

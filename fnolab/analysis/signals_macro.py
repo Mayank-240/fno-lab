@@ -265,3 +265,58 @@ _reg("india_callrate_down", "Indian call money rate fell (monthly)",
      "The latest published monthly average of India's overnight call money rate is more than 15 basis points below the "
      "month before (published with an assumed lag of one to two months; this follows, but is not, the RBI policy rate).",
      _callrate(-1), _bp(15, 5, 100))
+
+# ---------------------------------------------------------------- RBI, inflation and industry
+
+
+def _repo_moved(sign):
+    def fn(f, days):
+        x = _m(f, "in_repo")
+        ch = x - x.shift(days)
+        return _known(ch * sign > 0.001, ch)
+    return fn
+
+
+_reg("india_repo_hike", "RBI raised the repo rate",
+     "The RBI policy repo rate is higher than it was 5 sessions earlier (used from the day after the BIS dates the "
+     "change, so one or two sessions after the announcement; unknown for recent weeks the BIS has not yet posted).",
+     _repo_moved(1), _days(5, 1, 60))
+_reg("india_repo_cut", "RBI cut the repo rate",
+     "The RBI policy repo rate is lower than it was 5 sessions earlier (used from the day after the BIS dates the "
+     "change, so one or two sessions after the announcement; unknown for recent weeks the BIS has not yet posted).",
+     _repo_moved(-1), _days(5, 1, 60))
+
+
+def _cpi_moved(sign):
+    def fn(f, bp):
+        ch = _m(f, "in_cpi_chg") * 100
+        return _known(ch * sign > bp, ch)
+    return fn
+
+
+_reg("india_cpi_rose", "India CPI inflation rose (monthly)",
+     "India's year-on-year consumer price inflation at the latest published month is more than 25 basis points above "
+     "the month before (used from the 1st of the second month after the reference month).",
+     _cpi_moved(1), _bp(25, 5, 200))
+_reg("india_cpi_fell", "India CPI inflation fell (monthly)",
+     "India's year-on-year consumer price inflation at the latest published month is more than 25 basis points below "
+     "the month before (used from the 1st of the second month after the reference month).",
+     _cpi_moved(-1), _bp(25, 5, 200))
+_reg("india_cpi_above", "India CPI inflation high",
+     "India's latest published year-on-year consumer price inflation is above 6%, the top of the RBI's tolerance band.",
+     _level_above("in_cpi"), Param("level", "Inflation (%)", 6, 0, 15, 0.25, integer=False))
+
+
+def _iip_below(f, level):
+    x = _m(f, "in_iip_yoy")
+    return _known(x < level, x)
+
+
+_reg("india_iip_slow", "India industrial production growth weak",
+     "Year-on-year growth of India's industrial production (OECD index, latest month published, used from the 1st of "
+     "the third month after it) is below 2%.",
+     _iip_below, Param("level", "Growth (%)", 2, -20, 20, 0.5, integer=False))
+_reg("india_iip_strong", "India industrial production growth strong",
+     "Year-on-year growth of India's industrial production (OECD index, latest month published, used from the 1st of "
+     "the third month after it) is above 6%.",
+     _level_above("in_iip_yoy"), Param("level", "Growth (%)", 6, -20, 30, 0.5, integer=False))

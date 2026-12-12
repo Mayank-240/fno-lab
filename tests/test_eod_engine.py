@@ -81,7 +81,7 @@ def client(tmp_path, monkeypatch):
 def test_api_lists_symbols_runs_a_job_and_validates(client):
     names = client.get("/api/eod-underlyings").json()
     rel = next(u for u in names if u["symbol"] == "RELIANCE")
-    assert rel["kind"] == "stock" and rel["first"] == "2024-01-01" and any(u["kind"] == "index" for u in names)
+    assert rel["kind"] == "stock" and rel["first"] <= "2024-01-01" and any(u["kind"] == "index" for u in names)
     job = client.post("/api/eod-backtests", json={"spec": _spec(underlying="reliance")}).json()["job_id"]
     t0 = time.time()
     while client.get(f"/api/jobs/{job}").json()["status"] == "running" and time.time() - t0 < 120:

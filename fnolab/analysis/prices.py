@@ -103,7 +103,8 @@ def adjust(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     dates = df["d"].to_numpy()
 
     by, lo, hi = _actions()
-    acts = by.get(symbol)
+    acts = [by[x] for x in (symbol, *(o for o, _ in earlier_names(symbol))) if x in by]  # actions listed under an old name count
+    acts = pd.concat(acts) if acts else None
     if acts is not None:
         for a in acts.itertuples():
             i = int(np.searchsorted(dates, np.datetime64(a.ex_date)))  # first session on or after the ex-date
@@ -166,12 +167,44 @@ def adjust(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     return df
 
 
+@lru_cache(maxsize=1)
+def _renames() -> dict[str, tuple[str, pd.Timestamp]]:
+    """new symbol -> (the symbol it traded under before, first day under the new symbol).
+
+    A rename keeps the ISIN: the same ISIN shows up under a new symbol within a few sessions of the old symbol's
+    last day. Two symbols that share an ISIN but overlap in time are not treated as a rename."""
+    rows = duckdb.connect().execute(
+        f"""WITH span AS (SELECT symbol, isin, min(d) a, max(d) b FROM {_cm()}
+                          WHERE isin IS NOT NULL AND length(isin) = 12 GROUP BY 1, 2)
+            SELECT n.symbol, o.symbol, n.a FROM span n JOIN span o ON o.isin = n.isin AND o.symbol <> n.symbol
+            WHERE o.b < n.a AND date_diff('day', o.b, n.a) <= 15 ORDER BY n.a""").fetchall()
+    return {new: (old, pd.Timestamp(first)) for new, old, first in rows}
+
+
+def earlier_names(symbol: str) -> list[tuple[str, pd.Timestamp]]:
+    """[(old symbol, the day it stopped being used), ...] back through every rename, most recent first."""
+    out, seen = [], {symbol}
+    while symbol in _renames():
+        symbol, until = _renames()[symbol]
+        if symbol in seen:
+            break
+        seen.add(symbol)
+        out.append((symbol, until))
+    return out
+
+
 @lru_cache(maxsize=256)
 def history(symbol: str) -> pd.DataFrame:
-    df = duckdb.connect().execute(
-        f"""SELECT d, arg_max(o, volume) o, arg_max(h, volume) h, arg_max(l, volume) l, arg_max(c, volume) c,
+    """One row per session, adjusted for splits and bonuses. Sessions traded under an earlier symbol (a rename,
+    recognised by the unchanged ISIN) are included, so a renamed company keeps its full history."""
+    q = f"""SELECT d, arg_max(o, volume) o, arg_max(h, volume) h, arg_max(l, volume) l, arg_max(c, volume) c,
                    sum(volume) volume, sum(turnover) turnover
-            FROM {_cm()} WHERE symbol = ? GROUP BY d ORDER BY d""", [symbol]).df()
+            FROM {_cm()} WHERE symbol = ? AND d < ? GROUP BY d ORDER BY d"""
+    con = duckdb.connect()
+    parts = [con.execute(q, [symbol, pd.Timestamp("2200-01-01")]).df()]
+    for old, until in earlier_names(symbol) if len(parts[0]) else []:
+        parts.append(con.execute(q, [old, until]).df())
+    df = pd.concat(parts[::-1], ignore_index=True) if len(parts) > 1 else parts[0]
     return adjust(df, symbol) if len(df) else df
 
 

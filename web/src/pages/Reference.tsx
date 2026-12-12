@@ -62,7 +62,7 @@ export default function Reference() {
               {Object.entries((r.gaps ?? {}) as Record<string, string[]>).map(([name, gaps]) => (
                 <div className="card" key={name}>
                   <h2>{name}</h2>
-                  <p>{gaps.length} NSE session(s) inside the archive's range have no option data (checked from 2021).</p>
+                  <p>{gaps.length} NSE session(s) inside the archive's range have no option data (checked from March 2012).</p>
                   {gaps.length > 0 && <div className="muted num small">{gaps.slice(0, 200).map(fdate).join(" · ")}</div>}
                 </div>
               ))}

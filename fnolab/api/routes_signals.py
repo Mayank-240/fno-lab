@@ -24,8 +24,12 @@ CAVEATS = [
     "Global and macro signals are the same for every stock on a given day; the test shows how this stock behaved afterwards. "
     "A US close is used only from the next Indian session, and the test then buys at the following open, so the opening gap "
     "that follows a US move is not counted as profit.",
-    "Daily prices start in 2021 and futures-and-options data in 2024, so F&O signals have under three years of history.",
-    "Stock lists are today's members. Companies that left an index or stopped trading are missing, which flatters results a little.",
+    "Daily prices, delivery and futures-and-options data start in March 2012; India VIX in May 2014; most global series in 2015.",
+    "Stock lists are today's members applied to the whole history. Companies that left an index or stopped trading are "
+    "missing, and today's members are the ones that did well, so results across many stocks over 2012 onward are flattered; "
+    "the longer the history, the larger this effect.",
+    "Splits and bonuses are adjusted from the exchange's records. Demergers are not: the day a company spins off a "
+    "business shows as a large one-day fall.",
     "Trying many signals and horizons will turn up some that look good by chance: with a 90% range, about one row in ten "
     "shows a verdict when nothing is there, and there are well over a hundred rows per stock. Treat one good row as a lead, "
     "and check it with the test across many stocks.",

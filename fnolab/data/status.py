@@ -71,5 +71,5 @@ def status_text() -> str:
     if lag:
         out.append(f"Minute archive ends {last}: {lag} NSE sessions behind.")
     gaps = minute_gaps()
-    out.append(f"NIFTY option sessions missing inside the archive range (2021 onward): {len(gaps)}")
+    out.append(f"NIFTY option sessions missing inside the archive range (checked from March 2012): {len(gaps)}")
     return "\n".join(out)
