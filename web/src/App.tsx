@@ -6,6 +6,7 @@ import { canAnimate, useFetch } from "./lib";
 import Backtest from "./pages/Backtest";
 import Forward from "./pages/Forward";
 import Journal from "./pages/Journal";
+import Model from "./pages/Model";
 import Overview from "./pages/Overview";
 import Participants from "./pages/Participants";
 import Portfolio from "./pages/Portfolio";
@@ -34,6 +35,7 @@ const ICON = {
   wave: "M3 12c3-8 5-8 8 0s5 8 8 0M3 19h18",
   book: "M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3V4zM5 17a3 3 0 013-3h11",
   signal: "M12 12h.01M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9 9 0 010-12.8M18.4 5.6a9 9 0 010 12.8",
+  model: "M4 6h10M4 12h16M4 18h7M17 4v4M20 10v4M14 16v4",
 };
 
 /** Which coloured area a path belongs to. */
@@ -118,6 +120,7 @@ export default function App() {
             {link("/stocks", ICON.chart, "Stock analysis")}
             {link("/volatility", ICON.wave, "Volatility")}
             {link("/signals", ICON.signal, "Signals")}
+            {link("/model", ICON.model, "Model")}
             {link("/participants", ICON.people, "Participant positions")}
             {link("/portfolio", ICON.brief, "Portfolio review")}
             <div className="nav-group">Reference</div>
@@ -142,6 +145,7 @@ export default function App() {
             <Route path="/screener" element={<Screener />} />
             <Route path="/volatility" element={<Volatility />} />
             <Route path="/signals" element={<Signals />} />
+            <Route path="/model" element={<Model />} />
             <Route path="/participants" element={<Participants />} />
             <Route path="/stocks" element={<Stock />} />
             <Route path="/stocks/:symbol" element={<Stock />} />

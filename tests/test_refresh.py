@@ -55,7 +55,7 @@ def test_never_shells_out_or_touches_marketdata_service():
     tree = ast.parse(inspect.getsource(refresh))
     imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
         {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert "subprocess" not in imported and imported <= {"__future__", "os", "pathlib", "fnolab", "fnolab.data", "fnolab.analysis"}
+    assert "subprocess" not in imported and imported <= {"__future__", "os", "pathlib", "fnolab", "fnolab.data", "fnolab.analysis", "fnolab.ml"}
     calls = {ast.unparse(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     assert not {"os.system", "os.popen", "os.execv", "os.spawnv"} & calls
     # the service is named only in the docstring and in a log message, never as a path that is opened or run

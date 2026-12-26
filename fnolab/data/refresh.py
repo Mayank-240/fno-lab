@@ -75,6 +75,21 @@ def run(log=print, progress=None) -> dict:
                 screener.build(log=log)
         except ImportError:
             pass
+        try:  # strategy model inputs (day-quality mask, feature table); no backtests or model fits happen here
+            if (config.DATA_DIR / "ml" / "features_NIFTY.parquet").exists():
+                from fnolab.ml import cli as ml_cli
+
+                log("Updating the strategy model's inputs")
+                ml_cli.refresh_inputs(log=lambda m: None)
+                from fnolab.ml import paper
+
+                if (config.DATA_DIR / "ml" / "holds_results.json").exists():
+                    paper.update(log=lambda m: None)   # forward sessions only; fits nothing, logs no trial
+                    from fnolab.ml import calibrate
+
+                    calibrate.build(log=lambda m: None)   # re-reads a stored result with recorded spreads, once there are any
+        except Exception as e:  # never let this stop a data refresh
+            log(f"Strategy model inputs not updated: {e}")
         last, lag = status.archive_lag_sessions()
         if last is not None:
             log(f"Minute archive ends {last:%d %b %Y}" + (f": {lag} NSE sessions behind. Run marketdata_service to catch up." if lag else ": up to date."))

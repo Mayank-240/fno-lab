@@ -25,15 +25,30 @@ def main() -> None:
     w = sub.add_parser("app", help="start the web app on http://127.0.0.1:8610")
     w.add_argument("--port", type=int, default=8610)
     w.add_argument("--rebuild", action="store_true", help="rebuild the front end first")
+    m = sub.add_parser("ml", help="strategy model: build its data, train the sample models, print the suggestions")
+    m.add_argument("action", choices=["build", "train", "suggest", "status"])
     sub.add_parser("set-password", help="set (or change) the password the web app asks for; needed before sharing")
     sub.add_parser("remove-password", help="remove the web app password (local use only afterwards)")
     sh = sub.add_parser("share", help="open a public https link to the running app through a Cloudflare tunnel")
     sh.add_argument("--port", type=int, default=8610)
+    q = sub.add_parser("quotes", help="record live NIFTY option bid/ask (read-only), show coverage and spreads, print a schedule")
+    q.add_argument("action", choices=["record", "status", "schedule"])
     a = p.parse_args()
-    if a.cmd == "cache":
+    if a.cmd == "quotes":
+        from fnolab import config
+        from fnolab.data import quotes
+
+        if a.action == "record":
+            sys.exit(quotes.cli_record())
+        print(quotes.status_text() if a.action == "status" else quotes.schedule_text(str(config.ROOT)))
+    elif a.cmd == "cache":
         from fnolab.data.minute import build_cache
 
         build_cache(a.names or None, force=a.force)
+    elif a.cmd == "ml":
+        from fnolab.ml import cli as ml_cli
+
+        ml_cli.main(a.action)
     elif a.cmd == "eod":
         from fnolab.data.eod import ingest
 

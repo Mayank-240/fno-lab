@@ -240,6 +240,7 @@ def test_forward_test_for_a_daily_bar_strategy(tmp_path, monkeypatch):
     assert _wait(job)["status"] == "done"
     fid = c.post("/api/forward", json={"result_id": job, "started": "2026-09-01"}).json()["id"]
     f = _strict(c.get(f"/api/forward/{fid}"))
-    assert f["forward"]["sessions"] > 20 and f["behind"] is False
+    assert f["forward"]["sessions"] > 20
     assert _wait(c.post(f"/api/forward/{fid}/update").json()["job_id"])["status"] == "done"
+    assert _strict(c.get(f"/api/forward/{fid}"))["behind"] is False   # caught up, whatever date the daily files reach
     assert len(_strict(c.get("/api/forward"))) == 1
